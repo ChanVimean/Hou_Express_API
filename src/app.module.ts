@@ -9,6 +9,11 @@ import { ChatGateway } from './modules/chat/chat.gateway.js';
 import { PrismaModule } from './database/prisma.module.js';
 import { ProductsModule } from './modules/products/products.module.js';
 import { TicketsModule } from './modules/tickets/tickets.module.js';
+import { WebhooksModule } from './modules/webhooks/webhooks.module.js';
+import { FacebookPagesModule } from './modules/facebook-pages/facebook-pages.module.js';
+import { ConversationsModule } from './modules/conversations/conversations.module.js';
+import { MessagesModule } from './modules/messages/messages.module.js';
+import { FacebookModule } from './modules/facebook/facebook.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -30,6 +35,12 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     ChatModule,
     ProductsModule,
     TicketsModule,
+    WebhooksModule,
+    FacebookPagesModule,
+    ConversationsModule,
+    MessagesModule,
+    FacebookModule,
+    ChatModule
   ],
   controllers: [AppController],
   providers: [AppService, ChatGateway],

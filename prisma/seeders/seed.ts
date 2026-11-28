@@ -14,8 +14,8 @@ async function seeder() {
 
   // Seeders
   await seedUsers(prisma);
-  await seedTicketCategories(prisma);
-  await seedTickets(prisma);
+  // await seedTicketCategories(prisma);
+  // await seedTickets(prisma);
 
   console.info('All seeders finished successfully.');
   console.timeEnd('Total Seed Duration');

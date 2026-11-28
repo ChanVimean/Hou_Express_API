@@ -1,0 +1,23 @@
+model Message {
+  id             String @id @default(cuid())
+  conversationId String
+  metaMessageId  String @unique
+
+  senderType SenderType
+  senderId   String
+
+  text        String? @db.LongText
+  attachments Json?
+
+  sentAt       DateTime
+  createdAt    DateTime     @default(now())
+  // NEW: Internal user who sent the message
+  agentId      String?      @map("agent_id") @db.Char(36)
+  conversation Conversation @relation(fields: [conversationId], references: [id])
+  // NEW: Relationship with User
+  agent        User?        @relation("AgentMessages", fields: [agentId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([conversationId, sentAt])
+  @@index([agentId, sentAt])
+  @@map("messages")
+}
