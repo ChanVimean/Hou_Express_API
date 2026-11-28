@@ -1,0 +1,25 @@
+model Conversation {
+  id                       String             @id @default(cuid())
+  pageId                   String
+  customerPsid             String
+  customerName             String?
+  // NEW: Customer profile
+  customerProfilePic       String?            @db.Text
+  customerProfileUpdatedAt DateTime?
+  status                   ConversationStatus @default(OPEN)
+
+  lastMessage   String?   @db.Text
+  lastMessageAt DateTime?
+
+  page FacebookPage @relation(fields: [pageId], references: [id])
+
+  messages Message[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([pageId, customerPsid])
+  @@index([pageId, lastMessageAt])
+  @@index([pageId, status])
+  @@map("conversations")
+}

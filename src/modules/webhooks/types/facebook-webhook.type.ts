@@ -1,0 +1,38 @@
+export interface FacebookWebhookPayload {
+  object: string;
+  entry: FacebookEntry[];
+}
+
+export interface FacebookEntry {
+  id: string;
+  time: number;
+  messaging?: FacebookMessagingEvent[];
+}
+
+export interface FacebookMessagingEvent {
+  sender: {
+    id: string;
+  };
+
+  recipient: {
+    id: string;
+  };
+
+  timestamp: number;
+
+  message?: FacebookMessage;
+}
+
+export interface FacebookMessage {
+  mid: string;
+  text?: string;
+  is_echo?: boolean;
+  attachments?: FacebookAttachment[];
+}
+
+export interface FacebookAttachment {
+  type: string;
+  payload?: {
+    url?: string;
+  };
+}

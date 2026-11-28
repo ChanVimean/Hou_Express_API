@@ -4,6 +4,7 @@ import {
   UnauthorizedException,
   InternalServerErrorException,
 } from '@nestjs/common';
+import { createHash, randomUUID } from 'node:crypto';
 
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
@@ -105,16 +106,26 @@ export class AuthService {
       email: user.email,
     };
 
+    const refreshJti = randomUUID();
     const [accessToken, refreshToken] = await Promise.all([
       this.jwtService.signAsync(payload, {
         secret: process.env.JWT_ACCESS_SECRET,
         expiresIn: '15m',
       }),
-      this.jwtService.signAsync(payload, {
+      this.jwtService.signAsync({ ...payload, type: 'refresh' }, {
         secret: process.env.JWT_REFRESH_SECRET,
         expiresIn: '7d',
+        jwtid: refreshJti,
       }),
     ]);
+
+    await this.prisma.refreshSession.create({
+      data: {
+        userId: user.id,
+        tokenHash: this.hashToken(refreshToken),
+        expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      },
+    });
 
     const permissions = user.role.permissions.map(
       (item) => item.permission.slug,
@@ -136,8 +147,57 @@ export class AuthService {
     };
   }
 
+  async refresh(refreshToken: string | undefined) {
+    if (!refreshToken) throw new UnauthorizedException('Refresh token is required');
+    let payload: { sub?: string; email?: string; jti?: string; type?: string };
+    try {
+      payload = await this.jwtService.verifyAsync(refreshToken, {
+        secret: process.env.JWT_REFRESH_SECRET,
+      });
+    } catch {
+      throw new UnauthorizedException('Invalid or expired refresh token');
+    }
+    if (!payload.sub || !payload.jti || payload.type !== 'refresh') {
+      throw new UnauthorizedException('Invalid refresh token');
+    }
+    const session = await this.prisma.refreshSession.findUnique({
+      where: { tokenHash: this.hashToken(refreshToken) },
+      include: { user: true },
+    });
+    if (!session || session.revokedAt || session.expiresAt <= new Date() || session.userId !== payload.sub || session.user.status !== 1) {
+      throw new UnauthorizedException('Refresh session is invalid');
+    }
+    const newRefreshToken = await this.jwtService.signAsync(
+      { sub: session.user.id, email: session.user.email, type: 'refresh' },
+      { secret: process.env.JWT_REFRESH_SECRET, expiresIn: '7d', jwtid: randomUUID() },
+    );
+    const accessToken = await this.jwtService.signAsync(
+      { sub: session.user.id, email: session.user.email },
+      { secret: process.env.JWT_ACCESS_SECRET, expiresIn: '15m' },
+    );
+    const replaced = await this.prisma.refreshSession.updateMany({
+      where: { id: session.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    if (replaced.count !== 1) throw new UnauthorizedException('Refresh token has already been used');
+    await this.prisma.refreshSession.create({
+      data: { userId: session.user.id, tokenHash: this.hashToken(newRefreshToken), expiresAt: session.expiresAt },
+    });
+    return { accessToken, refreshToken: newRefreshToken };
+  }
+
   // LOGOUT
-  async logout(userId: string) {
+  async logout(refreshToken?: string) {
+    if (refreshToken) {
+      await this.prisma.refreshSession.updateMany({
+        where: { tokenHash: this.hashToken(refreshToken), revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    }
     return { message: 'Logout successful.' };
+  }
+
+  private hashToken(token: string) {
+    return createHash('sha256').update(token).digest('hex');
   }
 }
