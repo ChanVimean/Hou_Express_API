@@ -46,6 +46,13 @@ describe('MessagesService', () => {
     const facebookSend = {
       sendMessage: vi.fn().mockResolvedValue({ message_id: 'mid.1' }),
     };
+    const messagingPolicy = {
+      requireManualReply: vi.fn().mockResolvedValue({
+        messaging: { messaging_type: 'RESPONSE' },
+        canSend: true,
+        mode: 'STANDARD',
+      }),
+    };
     const imageStorage = {};
     return {
       service: new MessagesService(
@@ -55,7 +62,9 @@ describe('MessagesService', () => {
         facebookSend as never,
         imageStorage as never,
         {} as never,
+        messagingPolicy as never,
       ),
+      messagingPolicy,
       prisma,
       tx,
       gateway,
@@ -78,6 +87,7 @@ describe('MessagesService', () => {
       pageMetaId: 'meta-page-1',
       customerPsid: 'customer-1',
       text: 'Hello customer',
+      messaging: { messaging_type: 'RESPONSE' },
     });
     expect(tx.message.create.mock.calls[0][0].data).toMatchObject({
       agentId: 'agent-a',
@@ -107,5 +117,29 @@ describe('MessagesService', () => {
       service.sendMessage('conversation-1', { text: 'Hello customer' }, 'agent-a'),
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(facebookSend.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('does not persist a message when Facebook rejects it', async () => {
+    const { service, prisma, facebookSend } = makeService();
+    facebookSend.sendMessage.mockRejectedValueOnce(new Error('facebook rejected'));
+
+    await expect(
+      service.sendMessage('conversation-1', { text: 'Hello customer' }, 'agent-a'),
+    ).rejects.toThrow('facebook rejected');
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('does not let the request choose a messaging tag', async () => {
+    const { service, facebookSend } = makeService();
+
+    await service.sendMessage(
+      'conversation-1',
+      { text: 'Hello customer', messaging_type: 'MESSAGE_TAG', tag: 'HUMAN_AGENT' } as never,
+      'agent-a',
+    );
+
+    expect(facebookSend.sendMessage).toHaveBeenCalledWith(expect.objectContaining({
+      messaging: { messaging_type: 'RESPONSE' },
+    }));
   });
 });

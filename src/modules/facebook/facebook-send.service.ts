@@ -2,15 +2,65 @@ import {
   BadGatewayException,
   ForbiddenException,
   GatewayTimeoutException,
+  HttpException,
+  HttpStatus,
   Injectable,
+  Logger,
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { uploadDiagnostic } from '../messages/upload-diagnostic.js';
+import {
+  isTrustedMessagingPayload,
+  messagingPolicyException,
+  type FacebookMessagingPayload,
+} from './facebook-messaging.js';
 
-type FacebookSendResponse = { recipient_id?: string; message_id?: string };
-type FacebookUploadResponse = { attachment_id?: string };
+type FacebookApiError = {
+  code?: number;
+  message?: string;
+  error_subcode?: number;
+  type?: string;
+  fbtrace_id?: string;
+  is_transient?: boolean;
+};
+
+type FacebookSendResponse = {
+  recipient_id?: string;
+  message_id?: string;
+  error?: FacebookApiError;
+};
+
+type FacebookUploadResponse = {
+  attachment_id?: string;
+  error?: FacebookApiError;
+};
+
+type FacebookSendErrorCode =
+  | 'FACEBOOK_MESSAGING_WINDOW_EXPIRED'
+  | 'FACEBOOK_HUMAN_AGENT_PERMISSION_REQUIRED'
+  | 'FACEBOOK_TOKEN_INVALID'
+  | 'FACEBOOK_PERMISSION_DENIED'
+  | 'FACEBOOK_RECIPIENT_UNAVAILABLE'
+  | 'FACEBOOK_RATE_LIMITED'
+  | 'FACEBOOK_REQUEST_TIMEOUT'
+  | 'FACEBOOK_SEND_FAILED';
+
+/**
+ * Messenger reuses Graph code 10. The closed messaging window is code 10
+ * together with subcode 2534022, 2018278, or 2018065. Code 551 and subcode
+ * 1545041 mean the person is unavailable. A code is never treated as a subcode.
+ * Sources: Messenger Platform error codes and Graph API error handling.
+ */
+const MESSAGING_WINDOW_SUBCODES = new Set([2534022, 2018278, 2018065]);
+/** Graph pair for "(#10) App doesn't have Human Agent Tag Access." */
+const HUMAN_AGENT_PERMISSION_SUBCODE = 2534044;
+const TOKEN_INVALID_SUBCODES = new Set([458, 459, 460, 463, 464, 467, 492]);
+const RATE_LIMIT_CODES = new Set([
+  4, 17, 32, 341, 613, 80000, 80001, 80002, 80003, 80004, 80005, 80006, 80008,
+  80009, 80014,
+]);
 
 /** Distinguishes an agent cancellation from provider and timeout failures. */
 export class FacebookRequestAbortedError extends Error {
@@ -22,31 +72,25 @@ export class FacebookRequestAbortedError extends Error {
 
 @Injectable()
 export class FacebookSendService {
+  private readonly logger = new Logger(FacebookSendService.name);
+
   constructor(private readonly config: ConfigService) {}
 
   async sendMessage(input: {
     pageMetaId: string;
     customerPsid: string;
     text: string;
+    messaging: FacebookMessagingPayload;
     signal?: AbortSignal;
     uploadId?: string;
   }): Promise<{ message_id: string }> {
-    const version = this.config.get<string>('FACEBOOK_GRAPH_VERSION');
-    const accessToken = this.config.get<string>('META_PAGE_ACCESS_TOKEN');
-
-    if (!version || !accessToken) {
-      throw new ServiceUnavailableException(
-        'Facebook Page messaging is not configured',
-      );
-    }
-
+    const messaging = trustedMessaging(input.messaging);
+    const { version, accessToken } = this.getConfiguration();
     const url = `https://graph.facebook.com/${encodeURIComponent(version)}/${encodeURIComponent(input.pageMetaId)}/messages`;
     uploadDiagnostic(input.uploadId, 'facebook.text_send.started', { aborted: input.signal?.aborted ?? false });
 
     let response: Response;
-    let body: FacebookSendResponse & {
-      error?: { code?: number; message?: string };
-    };
+    let body: FacebookSendResponse;
 
     try {
       response = await fetch(url, {
@@ -55,43 +99,39 @@ export class FacebookSendService {
           Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          recipient: { id: input.customerPsid },
-          messaging_type: 'RESPONSE',
-          message: { text: input.text },
-        }),
+        body: facebookSendBody(input.customerPsid, messaging, { text: input.text }),
         signal: input.signal
           ? AbortSignal.any([input.signal, AbortSignal.timeout(10_000)])
           : AbortSignal.timeout(10_000),
       });
       uploadDiagnostic(input.uploadId, 'facebook.text_send.fetch_completed', { aborted: input.signal?.aborted ?? false });
-      body = (await response.json()) as typeof body;
+      body = (await response.json()) as FacebookSendResponse;
     } catch (error) {
-      if (input.signal?.aborted) {
-        uploadDiagnostic(input.uploadId, 'facebook.text_send.aborted', { aborted: true });
-        throw new FacebookRequestAbortedError('Facebook text send');
-      }
-      if (error instanceof DOMException && error.name === 'TimeoutError') {
-        throw new GatewayTimeoutException('Facebook send request timed out');
-      }
-      throw new BadGatewayException('Unable to reach Facebook Messenger');
+      this.handleTransportFailure(error, {
+        signal: input.signal,
+        operation: 'Facebook text send',
+        event: 'facebook.text_send.failed',
+        timeoutMessage: 'Facebook send request timed out',
+        networkMessage: 'Unable to reach Facebook Messenger',
+        uploadId: input.uploadId,
+        abortedEvent: 'facebook.text_send.aborted',
+      });
     }
 
     if (!response.ok) {
-      const code = body.error?.code;
-      if (code === 10 || code === 200 || response.status === 403) {
-        throw new ForbiddenException('Facebook rejected this Page message');
-      }
-      if (code === 551 || code === 2534014) {
-        throw new UnprocessableEntityException(
-          'Facebook messaging-window restriction prevents this reply',
-        );
-      }
-      throw new BadGatewayException('Facebook rejected the message');
+      this.rejectFacebookResponse(
+        response,
+        body?.error,
+        'facebook.text_send.failed',
+        'Facebook rejected the message',
+        messagingMode(messaging),
+      );
     }
 
     if (typeof body.message_id !== 'string' || !body.message_id) {
-      throw new BadGatewayException('Facebook did not return a message ID');
+      throw new BadGatewayException('Facebook did not return a message ID', {
+        errorCode: 'FACEBOOK_SEND_FAILED',
+      });
     }
 
     return { message_id: body.message_id };
@@ -138,10 +178,12 @@ export class FacebookSendService {
     pageMetaId: string;
     customerPsid: string;
     attachmentId: string;
+    messaging: FacebookMessagingPayload;
     type?: 'image' | 'file' | 'video' | 'audio';
     signal?: AbortSignal;
     uploadId?: string;
   }): Promise<{ message_id: string }> {
+    const messaging = trustedMessaging(input.messaging);
     const { version, accessToken } = this.getConfiguration();
     const body = await this.facebookRequest<FacebookSendResponse>(
       `https://graph.facebook.com/${encodeURIComponent(version)}/${encodeURIComponent(input.pageMetaId)}/messages`,
@@ -151,40 +193,39 @@ export class FacebookSendService {
           Authorization: `Bearer ${accessToken}`,
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({
-          recipient: { id: input.customerPsid },
-          messaging_type: 'RESPONSE',
-          message: {
-            attachment: {
-              type: input.type ?? 'image',
-              payload: { attachment_id: input.attachmentId },
-            },
+        body: facebookSendBody(input.customerPsid, messaging, {
+          attachment: {
+            type: input.type ?? 'image',
+            payload: { attachment_id: input.attachmentId },
           },
         }),
         signal: input.signal,
       },
       'Facebook attachment send',
       input.uploadId,
+      messagingMode(messaging),
     );
     if (!body.message_id) {
-      throw new BadGatewayException('Facebook did not return a message ID');
+      throw new BadGatewayException('Facebook did not return a message ID', {
+        errorCode: 'FACEBOOK_SEND_FAILED',
+      });
     }
     return { message_id: body.message_id };
   }
 
-  async sendImageMessage(input: { pageMetaId: string; customerPsid: string; attachmentId: string }) {
+  async sendImageMessage(input: { pageMetaId: string; customerPsid: string; attachmentId: string; messaging: FacebookMessagingPayload }) {
     return this.sendAttachmentMessage({ ...input, type: 'image' });
   }
 
-  async sendFileMessage(input: { pageMetaId: string; customerPsid: string; attachmentId: string }) {
+  async sendFileMessage(input: { pageMetaId: string; customerPsid: string; attachmentId: string; messaging: FacebookMessagingPayload }) {
     return this.sendAttachmentMessage({ ...input, type: 'file' });
   }
 
-  async sendVideoMessage(input: { pageMetaId: string; customerPsid: string; attachmentId: string }) {
+  async sendVideoMessage(input: { pageMetaId: string; customerPsid: string; attachmentId: string; messaging: FacebookMessagingPayload }) {
     return this.sendAttachmentMessage({ ...input, type: 'video' });
   }
 
-  async sendAudioMessage(input: { pageMetaId: string; customerPsid: string; attachmentId: string }) {
+  async sendAudioMessage(input: { pageMetaId: string; customerPsid: string; attachmentId: string; messaging: FacebookMessagingPayload }) {
     return this.sendAttachmentMessage({ ...input, type: 'audio' });
   }
 
@@ -192,9 +233,11 @@ export class FacebookSendService {
     pageMetaId: string;
     customerPsid: string;
     attachmentIds: string[];
+    messaging: FacebookMessagingPayload;
     signal?: AbortSignal;
     uploadId?: string;
   }) {
+    const messaging = trustedMessaging(input.messaging);
     const { version, accessToken } = this.getConfiguration();
     const body = await this.facebookRequest<FacebookSendResponse>(
       `https://graph.facebook.com/${encodeURIComponent(version)}/${encodeURIComponent(input.pageMetaId)}/messages`,
@@ -202,21 +245,20 @@ export class FacebookSendService {
         method: 'POST',
         headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
         signal: input.signal,
-        body: JSON.stringify({
-          recipient: { id: input.customerPsid },
-          messaging_type: 'RESPONSE',
-          message: {
-            attachments: input.attachmentIds.map((attachment_id) => ({
-              type: 'image',
-              payload: { attachment_id },
-            })),
-          },
+        body: facebookSendBody(input.customerPsid, messaging, {
+          attachments: input.attachmentIds.map((attachment_id) => ({
+            type: 'image',
+            payload: { attachment_id },
+          })),
         }),
       },
       'Facebook multiple-image send',
       input.uploadId,
+      messagingMode(messaging),
     );
-    if (!body.message_id) throw new BadGatewayException('Facebook did not return a message ID');
+    if (!body.message_id) throw new BadGatewayException('Facebook did not return a message ID', {
+      errorCode: 'FACEBOOK_SEND_FAILED',
+    });
     return { message_id: body.message_id };
   }
 
@@ -229,14 +271,16 @@ export class FacebookSendService {
     return { version, accessToken };
   }
 
-  private async facebookRequest<T>(
+  private async facebookRequest<T extends { error?: FacebookApiError }>(
     url: string,
     init: RequestInit,
     operation: string,
     uploadId?: string,
+    messagingModeName?: 'STANDARD' | 'HUMAN_AGENT',
   ): Promise<T> {
+    const event = facebookFailureEvent(operation);
     let response: Response;
-    let body: T & { error?: { code?: number } };
+    let body: T;
     try {
       uploadDiagnostic(uploadId, 'facebook.fetch.before', { operation, hasSignal: Boolean(init.signal), fetchSignalSource: init.signal ? 'composed_from_operation_signal' : 'timeout_only', aborted: init.signal?.aborted ?? false });
       const fetchSignal = init.signal
@@ -247,24 +291,239 @@ export class FacebookSendService {
         signal: fetchSignal,
       });
       uploadDiagnostic(uploadId, 'facebook.fetch.completed', { operation, aborted: init.signal?.aborted ?? false, fetchSignalAborted: fetchSignal.aborted });
-      body = (await response.json()) as typeof body;
+      body = (await response.json()) as T;
     } catch (error) {
       uploadDiagnostic(uploadId, 'facebook.fetch.failed', { operation, sourceSignalAborted: init.signal?.aborted ?? false, error: error instanceof Error ? error.name : 'unknown' });
-      if (init.signal?.aborted) throw new FacebookRequestAbortedError(operation);
-      if (error instanceof DOMException && error.name === 'TimeoutError') {
-        throw new GatewayTimeoutException(`${operation} timed out`);
-      }
-      throw new BadGatewayException(`Unable to complete ${operation}`);
+      this.handleTransportFailure(error, {
+        signal: init.signal ?? undefined,
+        operation,
+        event,
+        timeoutMessage: `${operation} timed out`,
+        networkMessage: `Unable to complete ${operation}`,
+        uploadId,
+      });
     }
     if (!response.ok) {
-      if (body.error?.code === 10 || body.error?.code === 200 || response.status === 403) {
-        throw new ForbiddenException('Facebook rejected this Page request');
-      }
-      if (body.error?.code === 551 || body.error?.code === 2534014) {
-        throw new UnprocessableEntityException('Facebook messaging-window restriction prevents this reply');
-      }
-      throw new BadGatewayException(`${operation} was rejected`);
+      this.rejectFacebookResponse(response, body?.error, event, `${operation} was rejected`, messagingModeName);
     }
     return body;
   }
+
+  private rejectFacebookResponse(
+    response: Pick<Response, 'status'>,
+    error: FacebookApiError | undefined,
+    event: string,
+    rejectedMessage: string,
+    mode?: 'STANDARD' | 'HUMAN_AGENT',
+  ): never {
+    this.logFacebookFailure(event, response.status, error, mode);
+    this.throwClassifiedFacebookError(classifyFacebookSendError(error), rejectedMessage);
+  }
+
+  private handleTransportFailure(
+    error: unknown,
+    input: {
+      signal?: AbortSignal;
+      operation: string;
+      event: string;
+      timeoutMessage: string;
+      networkMessage: string;
+      uploadId?: string;
+      abortedEvent?: string;
+    },
+  ): never {
+    if (input.signal?.aborted) {
+      if (input.abortedEvent) {
+        uploadDiagnostic(input.uploadId, input.abortedEvent, { aborted: true });
+      }
+      throw new FacebookRequestAbortedError(input.operation);
+    }
+    if (isTimeoutError(error)) {
+      this.logTransportFailure(input.event, 'request_timeout');
+      throw new GatewayTimeoutException(input.timeoutMessage, {
+        errorCode: 'FACEBOOK_REQUEST_TIMEOUT',
+      });
+    }
+    this.logTransportFailure(input.event, 'network_error');
+    throw new BadGatewayException(input.networkMessage, {
+      errorCode: 'FACEBOOK_SEND_FAILED',
+    });
+  }
+
+  private logFacebookFailure(
+    event: string,
+    httpStatus: number,
+    error: FacebookApiError | undefined,
+    messagingModeName?: 'STANDARD' | 'HUMAN_AGENT',
+  ) {
+    this.logger.error(
+      JSON.stringify({
+        event,
+        httpStatus,
+        code: error?.code ?? null,
+        subcode: error?.error_subcode ?? null,
+        type: error?.type ?? null,
+        message: sanitizeFacebookErrorMessage(error?.message) ?? null,
+        fbtraceId: sanitizeFacebookErrorMessage(error?.fbtrace_id) ?? null,
+        isTransient: error?.is_transient ?? null,
+        messagingMode: messagingModeName ?? null,
+      }),
+    );
+  }
+
+  private logTransportFailure(event: string, reason: 'request_timeout' | 'network_error') {
+    this.logger.error(
+      JSON.stringify({
+        event,
+        httpStatus: null,
+        code: null,
+        subcode: null,
+        type: null,
+        message: reason,
+        fbtraceId: null,
+        isTransient: null,
+      }),
+    );
+  }
+
+  private throwClassifiedFacebookError(
+    kind: Exclude<FacebookSendErrorCode, 'FACEBOOK_REQUEST_TIMEOUT'>,
+    rejectedMessage: string,
+  ): never {
+    switch (kind) {
+      case 'FACEBOOK_MESSAGING_WINDOW_EXPIRED':
+        throw new UnprocessableEntityException(
+          'Facebook messaging window has closed for this recipient',
+          { errorCode: kind },
+        );
+      case 'FACEBOOK_HUMAN_AGENT_PERMISSION_REQUIRED':
+        throw new UnprocessableEntityException(
+          'Facebook has not granted Human Agent access for this app',
+          { errorCode: kind },
+        );
+      case 'FACEBOOK_TOKEN_INVALID':
+        throw new BadGatewayException(
+          'The configured Facebook Page access token is invalid, expired, or not authorized for this Page',
+          { errorCode: kind },
+        );
+      case 'FACEBOOK_PERMISSION_DENIED':
+        throw new ForbiddenException(
+          'Facebook denied permission for this Page request',
+          { errorCode: kind },
+        );
+      case 'FACEBOOK_RECIPIENT_UNAVAILABLE':
+        throw new UnprocessableEntityException(
+          'This Facebook recipient cannot receive messages right now',
+          { errorCode: kind },
+        );
+      case 'FACEBOOK_RATE_LIMITED':
+        throw new HttpException(
+          {
+            statusCode: HttpStatus.TOO_MANY_REQUESTS,
+            message: 'Facebook is rate limiting Page messages',
+            error: 'Too Many Requests',
+            errorCode: kind,
+          },
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      case 'FACEBOOK_SEND_FAILED':
+        throw new BadGatewayException(rejectedMessage, { errorCode: kind });
+    }
+  }
+}
+
+function classifyFacebookSendError(
+  error: FacebookApiError | undefined,
+): Exclude<FacebookSendErrorCode, 'FACEBOOK_REQUEST_TIMEOUT'> {
+  const code = error?.code;
+  const subcode = error?.error_subcode;
+
+  if (code === 10 && subcode !== undefined && MESSAGING_WINDOW_SUBCODES.has(subcode)) {
+    return 'FACEBOOK_MESSAGING_WINDOW_EXPIRED';
+  }
+
+  if (code === 10 && subcode === HUMAN_AGENT_PERMISSION_SUBCODE) {
+    return 'FACEBOOK_HUMAN_AGENT_PERMISSION_REQUIRED';
+  }
+
+  if (
+    code === 551 ||
+    (code === 200 && subcode === 1545041) ||
+    (code === 10 && subcode === 2018108) ||
+    (code === 100 && (subcode === 2018001 || subcode === 2534014))
+  ) {
+    return 'FACEBOOK_RECIPIENT_UNAVAILABLE';
+  }
+
+  if (code === 190 || (code === 102 && (subcode === undefined || TOKEN_INVALID_SUBCODES.has(subcode)))) {
+    return 'FACEBOOK_TOKEN_INVALID';
+  }
+
+  if (code !== undefined && RATE_LIMIT_CODES.has(code)) {
+    return 'FACEBOOK_RATE_LIMITED';
+  }
+
+  if (isFacebookPermissionError(code, subcode)) {
+    return 'FACEBOOK_PERMISSION_DENIED';
+  }
+
+  return 'FACEBOOK_SEND_FAILED';
+}
+
+function isFacebookPermissionError(code: number | undefined, subcode: number | undefined) {
+  if (code === 3) return true;
+  if (code === 10) return subcode === undefined || subcode === 1404170;
+  if (code !== undefined && code >= 200 && code <= 299) return subcode !== 1545041;
+  return false;
+}
+
+function facebookFailureEvent(operation: string) {
+  switch (operation) {
+    case 'Facebook attachment upload':
+      return 'facebook.attachment_upload.failed';
+    case 'Facebook attachment send':
+      return 'facebook.attachment_send.failed';
+    case 'Facebook multiple-image send':
+      return 'facebook.multiple_image_send.failed';
+    default:
+      return 'facebook.request.failed';
+  }
+}
+
+function trustedMessaging(messaging: FacebookMessagingPayload) {
+  if (!isTrustedMessagingPayload(messaging)) {
+    throw messagingPolicyException('FACEBOOK_HUMAN_AGENT_NOT_ELIGIBLE');
+  }
+  return messaging;
+}
+
+function messagingMode(messaging: FacebookMessagingPayload): 'STANDARD' | 'HUMAN_AGENT' {
+  return messaging.messaging_type === 'MESSAGE_TAG' ? 'HUMAN_AGENT' : 'STANDARD';
+}
+
+function facebookSendBody(
+  customerPsid: string,
+  messaging: FacebookMessagingPayload,
+  message: Record<string, unknown>,
+) {
+  return JSON.stringify({
+    recipient: { id: customerPsid },
+    ...messaging,
+    message,
+  });
+}
+
+function isTimeoutError(error: unknown, depth = 0): boolean {
+  if (depth > 3 || !(error instanceof Error)) return false;
+  if (error.name === 'TimeoutError') return true;
+  return isTimeoutError(error.cause, depth + 1);
+}
+
+function sanitizeFacebookErrorMessage(message: string | undefined) {
+  if (!message) return message;
+  return message
+    .replace(/\bEAA[A-Za-z0-9_-]{8,}/g, '[redacted]')
+    .replace(/(access_token|oauth_token|app_secret|client_secret)=[^&\s"']+/gi, '$1=[redacted]')
+    .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [redacted]')
+    .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[redacted]');
 }

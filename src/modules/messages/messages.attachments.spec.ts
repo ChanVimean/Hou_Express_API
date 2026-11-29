@@ -1,4 +1,4 @@
-import { ForbiddenException, UnsupportedMediaTypeException } from '@nestjs/common';
+import { ForbiddenException, UnprocessableEntityException, UnsupportedMediaTypeException } from '@nestjs/common';
 import { vi } from 'vitest';
 import { MessagesService } from './messages.service.js';
 import { ImageStorageService } from './image-storage.service.js';
@@ -47,6 +47,13 @@ describe('Outgoing image messages', () => {
     };
     const gateway = { emitNewMessage: vi.fn() };
     const operations = new UploadOperationService();
+    const messagingPolicy = {
+      requireManualReply: vi.fn().mockResolvedValue({
+        messaging: { messaging_type: 'RESPONSE' },
+        canSend: true,
+        mode: 'STANDARD',
+      }),
+    };
     const service = new MessagesService(
       prisma as never,
       gateway as never,
@@ -54,8 +61,9 @@ describe('Outgoing image messages', () => {
       facebook as never,
       storage as never,
       operations,
+      messagingPolicy as never,
     );
-    return { service, tx, facebook, storage, gateway, operations };
+    return { service, tx, facebook, storage, gateway, operations, messagingPolicy };
   };
 
   it('sends and persists multiple images in order with the authenticated agent', async () => {
@@ -72,6 +80,7 @@ describe('Outgoing image messages', () => {
       pageMetaId: 'meta-page-1',
       customerPsid: 'psid-1',
       attachmentIds: ['meta-attachment-1', 'meta-attachment-2'],
+      messaging: { messaging_type: 'RESPONSE' },
     });
     expect(tx.message.create).toHaveBeenCalledTimes(1);
     expect(tx.message.create.mock.calls[0][0].data).toMatchObject({
@@ -102,6 +111,7 @@ describe('Outgoing image messages', () => {
       pageMetaId: 'meta-page-1',
       customerPsid: 'psid-1',
       text: 'Optional caption',
+      messaging: { messaging_type: 'RESPONSE' },
     });
     expect(tx.message.create).toHaveBeenCalledTimes(2);
     expect(tx.conversation.updateMany.mock.calls.at(-1)?.[0].data.lastMessage).toBe('[Image]');
@@ -225,5 +235,23 @@ describe('Outgoing image messages', () => {
     expect(operations.status('upload-docs-1', 'agent-1', 'conversation-1')).toMatchObject({
       status: 'PARTIAL_SUCCESS', final: true,
     });
+  });
+
+  it('does not upload attachments when the messaging policy rejects the reply', async () => {
+    const { service, facebook, storage, messagingPolicy } = makeService();
+    messagingPolicy.requireManualReply.mockRejectedValueOnce(
+      new UnprocessableEntityException('Human Agent replies are disabled', {
+        errorCode: 'FACEBOOK_HUMAN_AGENT_DISABLED',
+      }),
+    );
+
+    await expect(service.sendAttachments(
+      'conversation-1',
+      [{} as never],
+      { type: 'image' },
+      'agent-1',
+    )).rejects.toBeInstanceOf(UnprocessableEntityException);
+    expect(storage.storeAll).not.toHaveBeenCalled();
+    expect(facebook.uploadAttachment).not.toHaveBeenCalled();
   });
 });

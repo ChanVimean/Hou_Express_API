@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, Delete, Get, Headers, Param, Post, UploadedFiles, UseGuards, UseInterceptors } from '@nestjs/common';
 import { AnyFilesInterceptor } from '@nestjs/platform-express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
-import { JwtAuthGuard } from '../auth/guard/jwt-auth.guard.js';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { MAX_IMAGE_BYTES, MAX_IMAGE_COUNT, UploadedImageFile } from './image-storage.service.js';
 import { MediaUploadsService } from './media-uploads.service.js';
 import { UploadRegistrationInterceptor } from './upload-registration.interceptor.js';

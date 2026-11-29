@@ -14,6 +14,7 @@ import { FacebookPagesModule } from './modules/facebook-pages/facebook-pages.mod
 import { ConversationsModule } from './modules/conversations/conversations.module.js';
 import { MessagesModule } from './modules/messages/messages.module.js';
 import { FacebookModule } from './modules/facebook/facebook.module.js';
+import { assertFacebookHumanAgentEnv } from './modules/facebook/facebook-human-agent.config.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -29,6 +30,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     }),
     ConfigModule.forRoot({
       isGlobal: true,
+      validate: assertFacebookHumanAgentEnv,
     }),
     PrismaModule,
     AuthModule,

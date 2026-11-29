@@ -1,9 +1,13 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service.js';
+import { MessagingPolicyService } from '../facebook/messaging-policy.service.js';
 
 @Injectable()
 export class ConversationsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly messagingPolicy: MessagingPolicyService,
+  ) {}
   async findByPage(pageId: string) {
     const page = await this.prisma.facebookPage.findFirst({
       where: {
@@ -14,7 +18,7 @@ export class ConversationsService {
     if (!page) {
       throw new NotFoundException('Facebook Page not found');
     }
-    return this.prisma.conversation.findMany({
+    const conversations = await this.prisma.conversation.findMany({
       where: {
         pageId,
       },
@@ -33,6 +37,25 @@ export class ConversationsService {
       orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }],
 
       take: 100,
+    });
+    const policies = await this.messagingPolicy.describeMany(conversations.map((conversation) => conversation.id));
+    return conversations.map((conversation) => {
+      const policy = policies.get(conversation.id);
+      return {
+        ...conversation,
+        messagingPolicy: policy
+          ? {
+              mode: policy.mode,
+              canSend: policy.canSend,
+              lastCustomerMessageAt: policy.lastCustomerMessageAt,
+              standardExpiresAt: policy.standardExpiresAt,
+              humanAgentExpiresAt: policy.humanAgentExpiresAt,
+              humanAgentEnabled: policy.humanAgentEnabled,
+              requiresManualSupportReply: policy.requiresManualSupportReply,
+              reason: policy.reason,
+            }
+          : null,
+      };
     });
   }
   async findMessages(conversationId: string) {

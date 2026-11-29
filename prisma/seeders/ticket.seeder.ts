@@ -75,7 +75,7 @@ export async function seedTickets(prisma: PrismaClient) {
         description: 'New developer laptop setup and license installation.',
         estimateAmount: 1500,
         priority: TicketPriority.URGENT,
-        status: TicketStatus.SUBMIT,
+      status: TicketStatus.SUBMITTED,
         deadline: new Date(Date.now() + 7 * 86400000),
         requestedBy: staff1User.id,
         payment: {
@@ -102,7 +102,7 @@ export async function seedTickets(prisma: PrismaClient) {
         description: 'Ergonomic office chair replacement.',
         estimateAmount: 250,
         priority: TicketPriority.NORMAL,
-        status: TicketStatus.SUBMIT,
+      status: TicketStatus.SUBMITTED,
         deadline: new Date(Date.now() + 14 * 86400000),
         requestedBy: staff1User.id,
         payment: {
@@ -123,7 +123,7 @@ export async function seedTickets(prisma: PrismaClient) {
         description: 'Purchase additional monitor for development work.',
         estimateAmount: 320,
         priority: TicketPriority.URGENT,
-        status: TicketStatus.SUBMIT,
+      status: TicketStatus.SUBMITTED,
         deadline: new Date(Date.now() + 10 * 86400000),
         requestedBy: staff1User.id,
         payment: {
@@ -150,7 +150,7 @@ export async function seedTickets(prisma: PrismaClient) {
         description: 'Replacement keyboard and mouse due to damaged equipment.',
         estimateAmount: 85,
         priority: TicketPriority.NORMAL,
-        status: TicketStatus.SUBMIT,
+      status: TicketStatus.SUBMITTED,
         deadline: new Date(Date.now() + 20 * 86400000),
         requestedBy: staff1User.id,
         payment: {
@@ -175,7 +175,7 @@ export async function seedTickets(prisma: PrismaClient) {
         description: 'Purchase software license for development tools.',
         estimateAmount: 600,
         priority: TicketPriority.URGENT,
-        status: TicketStatus.SUBMIT,
+      status: TicketStatus.SUBMITTED,
         deadline: new Date(Date.now() + 5 * 86400000),
         requestedBy: staff2User.id,
         payment: {
@@ -196,7 +196,7 @@ export async function seedTickets(prisma: PrismaClient) {
         description: 'Office desk repair and maintenance.',
         estimateAmount: 180,
         priority: TicketPriority.NORMAL,
-        status: TicketStatus.SUBMIT,
+        status: TicketStatus.SUBMITTED,
         deadline: new Date(Date.now() + 12 * 86400000),
         requestedBy: staff2User.id,
         payment: {
@@ -217,7 +217,7 @@ export async function seedTickets(prisma: PrismaClient) {
         description: 'Request for external hard drive for project backup.',
         estimateAmount: 120,
         priority: TicketPriority.NORMAL,
-        status: TicketStatus.SUBMIT,
+        status: TicketStatus.SUBMITTED,
         deadline: new Date(Date.now() + 15 * 86400000),
         requestedBy: staff2User.id,
         payment: {
@@ -244,7 +244,7 @@ export async function seedTickets(prisma: PrismaClient) {
         description: 'Request for additional office supplies.',
         estimateAmount: 45,
         priority: TicketPriority.NORMAL,
-        status: TicketStatus.SUBMIT,
+        status: TicketStatus.SUBMITTED,
         deadline: new Date(Date.now() + 30 * 86400000),
         requestedBy: staff2User.id,
         payment: {
@@ -269,7 +269,7 @@ export async function seedTickets(prisma: PrismaClient) {
         description: 'Replacement laptop battery and maintenance.',
         estimateAmount: 220,
         priority: TicketPriority.URGENT,
-        status: TicketStatus.SUBMIT,
+        status: TicketStatus.SUBMITTED,
         deadline: new Date(Date.now() + 3 * 86400000),
         requestedBy: staff3User.id,
         payment: {
@@ -290,7 +290,7 @@ export async function seedTickets(prisma: PrismaClient) {
         description: 'Request for a second office monitor.',
         estimateAmount: 280,
         priority: TicketPriority.NORMAL,
-        status: TicketStatus.SUBMIT,
+        status: TicketStatus.SUBMITTED,
         deadline: new Date(Date.now() + 18 * 86400000),
         requestedBy: staff3User.id,
         payment: {
@@ -311,7 +311,7 @@ export async function seedTickets(prisma: PrismaClient) {
         description: 'Purchase of a USB-C docking station.',
         estimateAmount: 160,
         priority: TicketPriority.URGENT,
-        status: TicketStatus.SUBMIT,
+        status: TicketStatus.SUBMITTED,
         deadline: new Date(Date.now() + 8 * 86400000),
         requestedBy: staff3User.id,
         payment: {
@@ -332,7 +332,7 @@ export async function seedTickets(prisma: PrismaClient) {
         description: 'Request for replacement headset for online meetings.',
         estimateAmount: 95,
         priority: TicketPriority.NORMAL,
-        status: TicketStatus.SUBMIT,
+        status: TicketStatus.SUBMITTED,
         deadline: new Date(Date.now() + 25 * 86400000),
         requestedBy: staff3User.id,
         payment: {
@@ -353,17 +353,17 @@ export async function seedTickets(prisma: PrismaClient) {
     // ======================================================
 
     const testStatuses = [
-      TicketStatus.SUBMIT, // 001
+      TicketStatus.SUBMITTED, // 001
       TicketStatus.PENDING, // 002
       TicketStatus.APPROVED, // 003
       TicketStatus.REJECTED, // 004
 
-      TicketStatus.SUBMIT, // 005
+      TicketStatus.SUBMITTED, // 005
       TicketStatus.PENDING, // 006
       TicketStatus.APPROVED, // 007
       TicketStatus.REJECTED, // 008
 
-      TicketStatus.SUBMIT, // 009
+      TicketStatus.SUBMITTED, // 009
       TicketStatus.PENDING, // 010
       TicketStatus.APPROVED, // 011
       TicketStatus.REJECTED, // 012
@@ -395,7 +395,7 @@ export async function seedTickets(prisma: PrismaClient) {
       );
 
       // SUBMIT: only submission history; no action yet
-      if (status === TicketStatus.SUBMIT) {
+      if (status === TicketStatus.SUBMITTED) {
         return {
           ...ticket,
           status,

@@ -11,7 +11,7 @@ import {
 import type { Response } from 'express';
 import type { Request } from 'express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
-import { JwtAuthGuard } from '../auth/guard/jwt-auth.guard.js';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { AttachmentsService } from './attachments.service.js';
 
 @Controller('api/v1/attachments')

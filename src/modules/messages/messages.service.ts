@@ -15,6 +15,7 @@ import { IncomingMessage } from './types/incoming-message.type.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { ChatGateway } from '../chat/chat.gateway.js';
 import { FacebookRequestAbortedError, FacebookSendService } from '../facebook/facebook-send.service.js';
+import { MessagingPolicyService } from '../facebook/messaging-policy.service.js';
 import { SendMessageDto } from './dto/send-message.dto.js';
 import { randomUUID } from 'node:crypto';
 import { ImageStorageService, StoredImage, UploadedImageFile } from './image-storage.service.js';
@@ -32,6 +33,7 @@ export class MessagesService {
     private readonly facebookSend: FacebookSendService,
     private readonly imageStorage: ImageStorageService,
     private readonly uploadOperations: UploadOperationService,
+    private readonly messagingPolicy: MessagingPolicyService,
   ) {}
 
   async getAuthorizedConversation(
@@ -104,11 +106,13 @@ export class MessagesService {
       conversationId,
       agentId,
     );
+    const messaging = await this.manualMessaging(conversation.id, agent.id);
 
     const facebookResult = await this.facebookSend.sendMessage({
       pageMetaId: conversation.page.metaPageId,
       customerPsid: conversation.customerPsid,
       text,
+      messaging,
     });
     const sentAt = new Date();
 
@@ -204,6 +208,18 @@ export class MessagesService {
       : undefined;
     const operationId = operation?.uploadId;
     const signal = operation?.controller.signal;
+    try {
+      await this.manualMessaging(conversation.id, agent.id);
+    } catch (error) {
+      if (operationId) {
+        this.uploadOperations.complete(operationId, signal?.aborted ? 'CANCELLED' : 'FAILED', {
+          successful: 0,
+          notAttempted: files.length,
+          error: this.errorMessage(error),
+        });
+      }
+      throw error;
+    }
     uploadDiagnostic(operationId, 'messages.start', { conversationId, fileCount: files.length, type: dto.type, aborted: signal?.aborted ?? false });
     if (operationId) this.uploadOperations.beginStage(operationId, 'UPLOADING');
 
@@ -274,6 +290,7 @@ export class MessagesService {
           pageMetaId: conversation.page.metaPageId,
           customerPsid: conversation.customerPsid,
           attachmentIds: uploads.map(({ metaAttachmentId }) => metaAttachmentId),
+          messaging: await this.manualMessaging(conversation.id, agent.id),
           signal,
           uploadId: operationId,
         });
@@ -327,6 +344,7 @@ export class MessagesService {
           customerPsid: conversation.customerPsid,
           attachmentId: upload.metaAttachmentId,
           type: dto.type,
+          messaging: await this.manualMessaging(conversation.id, agent.id),
           signal,
           uploadId: operationId,
         });
@@ -401,6 +419,7 @@ export class MessagesService {
           pageMetaId: conversation.page.metaPageId,
           customerPsid: conversation.customerPsid,
           text: dto.text,
+          messaging: await this.manualMessaging(conversation.id, agent.id),
           signal,
           uploadId: operationId,
         });
@@ -521,6 +540,10 @@ export class MessagesService {
     }
   }
 
+  private manualMessaging(conversationId: string, agentId: string) {
+    return this.messagingPolicy.requireManualReply(conversationId, agentId).then((decision) => decision.messaging);
+  }
+
   private isUncertainDelivery(error: unknown) {
     return error instanceof GatewayTimeoutException || error instanceof BadGatewayException;
   }
@@ -537,6 +560,11 @@ export class MessagesService {
         const result = await this.saveMessageTransaction(data);
         // Notify connected agents
         if (result.status === 'SAVED') {
+          this.logger.debug(JSON.stringify({
+            event: 'facebook.messaging_policy.customer_message_received',
+            conversationId: result.conversationId,
+            sentAt: data.sentAt.toISOString(),
+          }));
           try {
             await this.updateCustomerProfile(result.conversationId);
             this.chatGetway.emitNewMessage({
