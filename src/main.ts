@@ -7,6 +7,7 @@ import cookieParser from 'cookie-parser';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
     instrument: ObserveInstrument,
+    rawBody: true,
   });
 
   // Enable CORS for your Next.js frontend
@@ -19,8 +20,6 @@ async function bootstrap() {
   // Configure Session middleware
   app.use(cookieParser());
 
-  // WebSocket adapter
-  app.useWebSocketAdapter(new WsAdapter(app));
 
   // Global API prefix
   // app.setGlobalPrefix('api');
