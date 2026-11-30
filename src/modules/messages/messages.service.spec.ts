@@ -3,7 +3,14 @@ import { ForbiddenException } from '@nestjs/common';
 import { vi } from 'vitest';
 
 describe('MessagesService', () => {
-  const makeService = (agentId = 'agent-a', permission = true) => {
+  const makeService = (
+    agentId = 'agent-a',
+    options: { role?: string; permissions?: Array<{ permission: { slug: string } }> } = {},
+  ) => {
+    const roleName = options.role ?? 'ADMIN';
+    const permissions =
+      options.permissions
+      ?? [{ permission: { slug: 'inbox.reply' } }];
     const createdMessage = {
       id: 'message-1',
       conversationId: 'conversation-1',
@@ -26,8 +33,8 @@ describe('MessagesService', () => {
           id: agentId,
           status: 1,
           role: {
-            name: permission ? 'ADMIN' : 'STAFF',
-            permissions: [],
+            name: roleName,
+            permissions,
           },
         }),
       },
@@ -110,13 +117,32 @@ describe('MessagesService', () => {
     expect(tx.message.create.mock.calls[0][0].data.agentId).toBe('agent-b');
   });
 
-  it('rejects an authenticated user without an inbox reply permission', async () => {
-    const { service, facebookSend } = makeService('agent-a', false);
+  it('rejects admin without an inbox reply permission', async () => {
+    const { service, facebookSend } = makeService('agent-a', { role: 'ADMIN', permissions: [] });
 
     await expect(
       service.sendMessage('conversation-1', { text: 'Hello customer' }, 'agent-a'),
     ).rejects.toBeInstanceOf(ForbiddenException);
     expect(facebookSend.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('rejects staff without an inbox reply permission', async () => {
+    const { service, facebookSend } = makeService('agent-a', { role: 'STAFF', permissions: [] });
+
+    await expect(
+      service.sendMessage('conversation-1', { text: 'Hello customer' }, 'agent-a'),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(facebookSend.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it('allows staff with inbox.reply permission to send messages', async () => {
+    const { service, facebookSend } = makeService('agent-a', {
+      role: 'STAFF',
+      permissions: [{ permission: { slug: 'inbox.reply' } }],
+    });
+
+    await service.sendMessage('conversation-1', { text: 'Hello customer' }, 'agent-a');
+    expect(facebookSend.sendMessage).toHaveBeenCalled();
   });
 
   it('does not persist a message when Facebook rejects it', async () => {

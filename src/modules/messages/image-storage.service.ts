@@ -115,14 +115,14 @@ export class ImageStorageService {
     if (file.size > MAX_IMAGE_BYTES) throw new PayloadTooLargeException('Each image must be 10 MB or smaller');
     const formats = type === 'image' ? IMAGE_FORMATS : type === 'video' ? VIDEO_FORMATS : type === 'audio' ? AUDIO_FORMATS : DOCUMENT_FORMATS;
     const format = formats.find((item) => item.matches(file.buffer));
-    const extension = file.originalname.split('.').pop()?.toLowerCase();
     const allowedExtensions = format
       ? ('extensions' in format ? format.extensions : [format.extension])
       : [];
+    const extension = format ? resolveUploadExtension(file.originalname, allowedExtensions) : undefined;
     const mimeMatches = type === 'audio'
-      ? file.mimetype === format?.mimeType || file.mimetype.startsWith(`${format?.mimeType};`) || (format?.mimeType === 'audio/mp4' && file.mimetype === 'audio/x-m4a')
+      ? mimeTypeMatchesAudioFormat(file.mimetype, format?.mimeType)
       : file.mimetype === format?.mimeType;
-    if (!format || !mimeMatches || !extension || !allowedExtensions.includes(extension)) {
+    if (!format || !mimeMatches || !extension) {
       throw new UnsupportedMediaTypeException(
         type === 'image'
           ? 'Only valid JPEG, PNG, GIF, and WebP images are supported'
@@ -134,13 +134,16 @@ export class ImageStorageService {
       );
     }
     const id = randomUUID();
-    const fileName = `${id}.${extension}`;
-    await writeFile(join(this.storageDirectory, fileName), file.buffer, { flag: 'wx' });
+    const storedFileName = `${id}.${extension}`;
+    const displayName = hasAllowedExtension(file.originalname, allowedExtensions)
+      ? file.originalname
+      : `voice.${extension}`;
+    await writeFile(join(this.storageDirectory, storedFileName), file.buffer, { flag: 'wx' });
     return {
       id,
       mimeType: format.mimeType,
-      fileName,
-      originalName: file.originalname,
+      fileName: storedFileName,
+      originalName: displayName,
       size: file.size,
       buffer: file.buffer,
       url: `/api/v1/attachments/${id}/download`,
@@ -151,4 +154,25 @@ export class ImageStorageService {
   private assertNotAborted(signal?: AbortSignal) {
     if (signal?.aborted) throw new ConflictException('Upload was cancelled');
   }
+}
+
+function mimeTypeMatchesAudioFormat(mimetype: string, formatMime?: string) {
+  if (!formatMime) return false;
+  const base = mimetype.split(';')[0].trim().toLowerCase();
+  const declared = formatMime.toLowerCase();
+  return base === declared
+    || mimetype.startsWith(`${declared};`)
+    || (declared === 'audio/mp4' && base === 'audio/x-m4a');
+}
+
+function hasAllowedExtension(originalName: string, allowedExtensions: string[]) {
+  const extension = originalName.split('.').pop()?.toLowerCase();
+  return Boolean(extension && allowedExtensions.includes(extension));
+}
+
+/** Use the matched container's extension when uploads omit one, for example MediaRecorder "blob". */
+function resolveUploadExtension(originalName: string, allowedExtensions: string[]) {
+  const extension = originalName.split('.').pop()?.toLowerCase();
+  if (extension && allowedExtensions.includes(extension)) return extension;
+  return allowedExtensions[0];
 }

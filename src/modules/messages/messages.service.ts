@@ -22,6 +22,8 @@ import { ImageStorageService, StoredImage, UploadedImageFile } from './image-sto
 import { SendAttachmentsDto } from './dto/send-attachments.dto.js';
 import { UploadOperationService } from './upload-operation.service.js';
 import { uploadDiagnostic } from './upload-diagnostic.js';
+import { prepareAudioForFacebookUpload } from './audio-facebook-prepare.js';
+import { agentCanReplyInInbox } from './inbox-reply-permission.js';
 
 @Injectable()
 export class MessagesService {
@@ -73,15 +75,9 @@ export class MessagesService {
       throw new ConflictException('Cannot reply to a closed conversation');
     }
 
-    const permissionSlugs = new Set(
-      agent.role.permissions.map(({ permission }) => permission.slug),
-    );
-    const canReply =
-      agent.role.name === 'ADMIN' ||
-      permissionSlugs.has('inbox.reply') ||
-      permissionSlugs.has('messages.send');
-    if (!canReply) {
-      throw new ForbiddenException('You do not have permission to access this Page');
+    const permissionSlugs = agent.role.permissions.map(({ permission }) => permission.slug);
+    if (!agentCanReplyInInbox(permissionSlugs)) {
+      throw new ForbiddenException('You do not have permission to send messages in this inbox');
     }
 
     return { agent, conversation };
@@ -245,17 +241,33 @@ export class MessagesService {
         uploadDiagnostic(operationId, 'messages.attachment_loop.before', { index: uploads.length, total: images.length, aborted: signal?.aborted ?? false });
         if (operationId) this.uploadOperations.assertActive(operationId);
         uploadDiagnostic(operationId, 'messages.meta_attachment.started', { index: uploads.length, aborted: signal?.aborted ?? false });
+        const facebookAudio = dto.type === 'audio'
+          ? await prepareAudioForFacebookUpload(image.buffer, image.mimeType, image.fileName, operationId)
+          : null;
+        if (facebookAudio?.diagnostics) {
+          uploadDiagnostic(operationId, 'messages.audio.before_meta_upload', {
+            index: uploads.length,
+            attachmentType: dto.type,
+            facebookFileName: facebookAudio.fileName,
+            ...facebookAudio.diagnostics,
+          });
+        }
         const uploaded = await this.facebookSend.uploadAttachment({
           pageMetaId: conversation.page.metaPageId,
-          buffer: image.buffer,
-          mimeType: image.mimeType,
-          fileName: image.fileName,
+          buffer: facebookAudio?.buffer ?? image.buffer,
+          mimeType: facebookAudio?.mimeType ?? image.mimeType,
+          fileName: facebookAudio?.fileName ?? image.fileName,
           type: dto.type,
           signal,
           uploadId: operationId,
         });
         uploads.push({ image, metaAttachmentId: uploaded.attachment_id });
-        uploadDiagnostic(operationId, 'messages.meta_attachment.completed', { index: uploads.length - 1, aborted: signal?.aborted ?? false });
+        uploadDiagnostic(operationId, 'messages.meta_attachment.completed', {
+          index: uploads.length - 1,
+          attachmentType: dto.type,
+          metaAttachmentIdPresent: Boolean(uploaded.attachment_id),
+          aborted: signal?.aborted ?? false,
+        });
         if (operationId) this.uploadOperations.assertActive(operationId);
       }
     } catch (error) {
@@ -348,7 +360,13 @@ export class MessagesService {
           signal,
           uploadId: operationId,
         });
-        uploadDiagnostic(operationId, 'messages.meta_send.single.completed', { index, messageIdPresent: Boolean(sent.message_id), aborted: signal?.aborted ?? false });
+        uploadDiagnostic(operationId, 'messages.meta_send.single.completed', {
+          index,
+          attachmentType: dto.type,
+          metaAttachmentIdPresent: Boolean(upload.metaAttachmentId),
+          messageIdPresent: Boolean(sent.message_id),
+          aborted: signal?.aborted ?? false,
+        });
       } catch (error) {
         uploadDiagnostic(operationId, 'messages.meta_send.single.failed', { index, aborted: signal?.aborted ?? false, error: this.errorMessage(error) });
         const cancelledBeforeSend = signal?.aborted && !(error instanceof FacebookRequestAbortedError);

@@ -146,7 +146,13 @@ export class FacebookSendService {
     signal?: AbortSignal;
     uploadId?: string;
   }): Promise<{ attachment_id: string }> {
-    uploadDiagnostic(input.uploadId, 'facebook.attachment_upload.enter', { type: input.type, aborted: input.signal?.aborted ?? false });
+    uploadDiagnostic(input.uploadId, 'facebook.attachment_upload.enter', {
+      type: input.type,
+      mimeType: input.mimeType,
+      fileName: input.fileName,
+      byteLength: input.buffer.length,
+      aborted: input.signal?.aborted ?? false,
+    });
     const { version, accessToken } = this.getConfiguration();
     const form = new FormData();
     form.append(
@@ -167,7 +173,11 @@ export class FacebookSendService {
       'Facebook attachment upload',
       input.uploadId,
     );
-    uploadDiagnostic(input.uploadId, 'facebook.attachment_upload.completed', { attachmentIdPresent: Boolean(body.attachment_id), aborted: input.signal?.aborted ?? false });
+    uploadDiagnostic(input.uploadId, 'facebook.attachment_upload.completed', {
+      type: input.type,
+      attachmentIdPresent: Boolean(body.attachment_id),
+      aborted: input.signal?.aborted ?? false,
+    });
     if (!body.attachment_id) {
       throw new BadGatewayException('Facebook did not return an attachment ID');
     }

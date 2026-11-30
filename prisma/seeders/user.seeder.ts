@@ -30,6 +30,29 @@ export async function seedUsers(prisma: PrismaClient) {
       roleRecords.map((role) => [role.name, role.id]),
     );
 
+    const replyPermission = await prisma.permission.upsert({
+      where: { slug: 'inbox.reply' },
+      update: {},
+      create: {
+        name: 'Inbox reply',
+        slug: 'inbox.reply',
+        description: 'Send replies and attachments in the shared Facebook inbox',
+      },
+    });
+
+    const inboxAgentRoles = ['ADMIN', 'STAFF', 'SUPERVISOR', 'MANAGER', 'EMPLOYEE'] as const;
+    for (const roleName of inboxAgentRoles) {
+      const roleId = roleMap[roleName];
+      if (!roleId) continue;
+      await prisma.rolePermission.upsert({
+        where: {
+          roleId_permissionId: { roleId, permissionId: replyPermission.id },
+        },
+        update: {},
+        create: { roleId, permissionId: replyPermission.id },
+      });
+    }
+
     const usersToSeed = [
       {
         email: 'admin@gmail.com',

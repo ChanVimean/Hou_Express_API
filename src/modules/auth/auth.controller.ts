@@ -31,24 +31,7 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const result = await this.authService.login(dto);
-
-    const isProduction = process.env.NODE_ENV === 'production';
-
-    res.cookie('access_token', result.accessToken, {
-      httpOnly: true,
-      secure: isProduction,
-      sameSite: 'lax',
-      maxAge: 15 * 60 * 1000,
-      path: '/',
-    });
-
-    res.cookie('refresh_token', result.refreshToken, {
-      httpOnly: true,
-      secure: isProduction,
-      sameSite: 'lax',
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-      path: '/',
-    });
+    this.setAuthCookies(res, result.accessToken, result.refreshToken);
 
     return {
       message: 'Login successful',
@@ -90,10 +73,10 @@ export class AuthController {
   private setAuthCookies(res: Response, accessToken: string, refreshToken: string) {
     const isProduction = process.env.NODE_ENV === 'production';
     res.cookie('access_token', accessToken, {
-      httpOnly: true, secure: isProduction, sameSite: 'lax', maxAge: 15 * 60 * 1000, path: '/',
+      httpOnly: true, secure: isProduction, sameSite: 'lax', path: '/',
     });
     res.cookie('refresh_token', refreshToken, {
-      httpOnly: true, secure: isProduction, sameSite: 'lax', maxAge: 7 * 24 * 60 * 60 * 1000, path: '/',
+      httpOnly: true, secure: isProduction, sameSite: 'lax', path: '/',
     });
   }
 
