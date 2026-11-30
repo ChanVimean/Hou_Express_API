@@ -27,14 +27,21 @@ export class AttachmentsController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ) {
-    const file = await this.attachments.download(attachmentId, user.userId, request.headers.range);
+    const file = await this.attachments.download(
+      attachmentId,
+      user.userId,
+      request.headers.range,
+    );
     response.status(file.statusCode ?? 200);
     response.setHeader('Content-Type', file.contentType);
     response.setHeader('Accept-Ranges', 'bytes');
-    if (file.contentRange) response.setHeader('Content-Range', file.contentRange);
+    if (file.contentRange)
+      response.setHeader('Content-Range', file.contentRange);
     response.setHeader(
       'Content-Disposition',
-      file.contentType.startsWith('image/') || file.contentType.startsWith('video/') || file.contentType.startsWith('audio/')
+      file.contentType.startsWith('image/') ||
+        file.contentType.startsWith('video/') ||
+        file.contentType.startsWith('audio/')
         ? `inline; filename="${file.fileName}"`
         : `attachment; filename="${file.fileName}"`,
     );

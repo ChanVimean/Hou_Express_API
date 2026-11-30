@@ -5,7 +5,8 @@ model RefreshSession {
   expiresAt DateTime  @map("expires_at") @db.Timestamp(0)
   revokedAt DateTime? @map("revoked_at") @db.Timestamp(0)
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamp(0)
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
   @@index([userId, revokedAt])
   @@index([expiresAt])
   @@map("refresh_sessions")
