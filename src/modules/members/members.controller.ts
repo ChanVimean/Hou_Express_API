@@ -22,7 +22,14 @@ import { MembersService } from './members.service.js';
 export class MembersController {
   constructor(private readonly membersService: MembersService) {}
 
-  @Post()
+  @Post('/new')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(
+    UserRoles.SUPERVISOR,
+    UserRoles.DEPARTMENT_MANAGER,
+    UserRoles.CEO,
+    UserRoles.ADMIN,
+  )
   create(@Body() createMemberDto: CreateMemberDto) {
     return this.membersService.create(createMemberDto);
   }
