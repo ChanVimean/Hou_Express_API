@@ -6,10 +6,6 @@ export class FacebookPagesService {
  constructor(private readonly prisma: PrismaService) {}
   async findAll() {
     return this.prisma.facebookPage.findMany({
-      where: {
-        isActive: true,
-      },
-
       select: {
         id: true,
         metaPageId: true,

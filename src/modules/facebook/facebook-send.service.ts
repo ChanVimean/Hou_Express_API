@@ -6,10 +6,12 @@ import {
   HttpStatus,
   Injectable,
   Logger,
+  Optional,
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { FacebookPageCredentialService } from './facebook-page-credential.service.js';
 import { uploadDiagnostic } from '../messages/upload-diagnostic.js';
 import {
   isTrustedMessagingPayload,
@@ -74,7 +76,10 @@ export class FacebookRequestAbortedError extends Error {
 export class FacebookSendService {
   private readonly logger = new Logger(FacebookSendService.name);
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    @Optional() private readonly pageCredentials?: FacebookPageCredentialService,
+  ) {}
 
   async sendMessage(input: {
     pageMetaId: string;
@@ -85,7 +90,7 @@ export class FacebookSendService {
     uploadId?: string;
   }): Promise<{ message_id: string }> {
     const messaging = trustedMessaging(input.messaging);
-    const { version, accessToken } = this.getConfiguration();
+    const { version, accessToken } = await this.getConfiguration(input.pageMetaId);
     const url = `https://graph.facebook.com/${encodeURIComponent(version)}/${encodeURIComponent(input.pageMetaId)}/messages`;
     uploadDiagnostic(input.uploadId, 'facebook.text_send.started', { aborted: input.signal?.aborted ?? false });
 
@@ -153,7 +158,7 @@ export class FacebookSendService {
       byteLength: input.buffer.length,
       aborted: input.signal?.aborted ?? false,
     });
-    const { version, accessToken } = this.getConfiguration();
+    const { version, accessToken } = await this.getConfiguration(input.pageMetaId);
     const form = new FormData();
     form.append(
       'message',
@@ -194,7 +199,7 @@ export class FacebookSendService {
     uploadId?: string;
   }): Promise<{ message_id: string }> {
     const messaging = trustedMessaging(input.messaging);
-    const { version, accessToken } = this.getConfiguration();
+    const { version, accessToken } = await this.getConfiguration(input.pageMetaId);
     const body = await this.facebookRequest<FacebookSendResponse>(
       `https://graph.facebook.com/${encodeURIComponent(version)}/${encodeURIComponent(input.pageMetaId)}/messages`,
       {
@@ -248,7 +253,7 @@ export class FacebookSendService {
     uploadId?: string;
   }) {
     const messaging = trustedMessaging(input.messaging);
-    const { version, accessToken } = this.getConfiguration();
+    const { version, accessToken } = await this.getConfiguration(input.pageMetaId);
     const body = await this.facebookRequest<FacebookSendResponse>(
       `https://graph.facebook.com/${encodeURIComponent(version)}/${encodeURIComponent(input.pageMetaId)}/messages`,
       {
@@ -272,10 +277,15 @@ export class FacebookSendService {
     return { message_id: body.message_id };
   }
 
-  private getConfiguration() {
+  private async getConfiguration(pageMetaId: string) {
     const version = this.config.get<string>('FACEBOOK_GRAPH_VERSION');
-    const accessToken = this.config.get<string>('META_PAGE_ACCESS_TOKEN');
-    if (!version || !accessToken) {
+    if (!version) {
+      throw new ServiceUnavailableException('Facebook Page messaging is not configured');
+    }
+    const accessToken = this.pageCredentials
+      ? await this.pageCredentials.resolve(pageMetaId)
+      : this.config.get<string>('META_PAGE_ACCESS_TOKEN');
+    if (!accessToken) {
       throw new ServiceUnavailableException('Facebook Page messaging is not configured');
     }
     return { version, accessToken };
