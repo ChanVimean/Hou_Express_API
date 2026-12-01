@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
-import { ExtractJwt, Strategy } from 'passport-jwt';
 import type { Request } from 'express';
+import { ExtractJwt, Strategy } from 'passport-jwt';
 import { Role } from '../../../common/constants/role.constants.js';
 
 @Injectable()

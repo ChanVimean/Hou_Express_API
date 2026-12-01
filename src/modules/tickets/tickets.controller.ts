@@ -61,6 +61,7 @@ export class TicketsController {
     return this.ticketService.getActionHistory(query, user);
   }
 
+  @Put(':id/approve')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(
     UserRoles.SUPERVISOR,
@@ -68,7 +69,6 @@ export class TicketsController {
     UserRoles.CEO,
     UserRoles.ADMIN,
   )
-  @Put(':id/approve')
   async approveTicket(
     @Param('id', ParseIntPipe) ticketId: number,
     @Body() dto: TicketActionDto,

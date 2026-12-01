@@ -75,7 +75,7 @@ export async function seedTickets(prisma: PrismaClient) {
         description: 'New developer laptop setup and license installation.',
         estimateAmount: 1500,
         priority: TicketPriority.URGENT,
-      status: TicketStatus.SUBMITTED,
+        status: TicketStatus.SUBMITTED,
         deadline: new Date(Date.now() + 7 * 86400000),
         requestedBy: staff1User.id,
         payment: {
@@ -102,7 +102,7 @@ export async function seedTickets(prisma: PrismaClient) {
         description: 'Ergonomic office chair replacement.',
         estimateAmount: 250,
         priority: TicketPriority.NORMAL,
-      status: TicketStatus.SUBMITTED,
+        status: TicketStatus.SUBMITTED,
         deadline: new Date(Date.now() + 14 * 86400000),
         requestedBy: staff1User.id,
         payment: {
@@ -123,7 +123,7 @@ export async function seedTickets(prisma: PrismaClient) {
         description: 'Purchase additional monitor for development work.',
         estimateAmount: 320,
         priority: TicketPriority.URGENT,
-      status: TicketStatus.SUBMITTED,
+        status: TicketStatus.SUBMITTED,
         deadline: new Date(Date.now() + 10 * 86400000),
         requestedBy: staff1User.id,
         payment: {
@@ -150,7 +150,7 @@ export async function seedTickets(prisma: PrismaClient) {
         description: 'Replacement keyboard and mouse due to damaged equipment.',
         estimateAmount: 85,
         priority: TicketPriority.NORMAL,
-      status: TicketStatus.SUBMITTED,
+        status: TicketStatus.SUBMITTED,
         deadline: new Date(Date.now() + 20 * 86400000),
         requestedBy: staff1User.id,
         payment: {
@@ -175,7 +175,7 @@ export async function seedTickets(prisma: PrismaClient) {
         description: 'Purchase software license for development tools.',
         estimateAmount: 600,
         priority: TicketPriority.URGENT,
-      status: TicketStatus.SUBMITTED,
+        status: TicketStatus.SUBMITTED,
         deadline: new Date(Date.now() + 5 * 86400000),
         requestedBy: staff2User.id,
         payment: {

@@ -5,6 +5,7 @@ model User {
   hashPassword    String           @map("hash_password") @db.VarChar(255)
   status          Int              @default(1) @db.TinyInt
   phone           String?          @db.VarChar(20)
+  profile         String?          @db.VarChar(255)
   // NEW: Messages sent by this user
   sentMessages    Message[]        @relation("AgentMessages")
   refreshSessions RefreshSession[]

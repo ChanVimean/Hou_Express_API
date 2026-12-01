@@ -1,20 +1,22 @@
 import { Module } from '@nestjs/common';
+import { ConfigModule } from '@nestjs/config';
 import { createObserveModule } from '@nestjs/observe';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
-import { ConfigModule } from '@nestjs/config';
-import { AuthModule } from './modules/auth/auth.module.js';
-import { ChatModule } from './modules/chat/chat.module.js';
-import { ChatGateway } from './modules/chat/chat.gateway.js';
+import { StorageModule } from './common/storage/storage.module.js';
 import { PrismaModule } from './database/prisma.module.js';
+import { AuthModule } from './modules/auth/auth.module.js';
+import { ChatGateway } from './modules/chat/chat.gateway.js';
+import { ChatModule } from './modules/chat/chat.module.js';
+import { ConversationsModule } from './modules/conversations/conversations.module.js';
+import { FacebookPagesModule } from './modules/facebook-pages/facebook-pages.module.js';
+import { assertFacebookHumanAgentEnv } from './modules/facebook/facebook-human-agent.config.js';
+import { FacebookModule } from './modules/facebook/facebook.module.js';
+import { MembersModule } from './modules/members/members.module.js';
+import { MessagesModule } from './modules/messages/messages.module.js';
 import { ProductsModule } from './modules/products/products.module.js';
 import { TicketsModule } from './modules/tickets/tickets.module.js';
 import { WebhooksModule } from './modules/webhooks/webhooks.module.js';
-import { FacebookPagesModule } from './modules/facebook-pages/facebook-pages.module.js';
-import { ConversationsModule } from './modules/conversations/conversations.module.js';
-import { MessagesModule } from './modules/messages/messages.module.js';
-import { FacebookModule } from './modules/facebook/facebook.module.js';
-import { assertFacebookHumanAgentEnv } from './modules/facebook/facebook-human-agent.config.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -33,6 +35,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       validate: assertFacebookHumanAgentEnv,
     }),
     PrismaModule,
+    StorageModule,
     AuthModule,
     ChatModule,
     ProductsModule,
@@ -42,7 +45,8 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     ConversationsModule,
     MessagesModule,
     FacebookModule,
-    ChatModule
+    ChatModule,
+    MembersModule,
   ],
   controllers: [AppController],
   providers: [AppService, ChatGateway],

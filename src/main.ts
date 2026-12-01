@@ -1,8 +1,9 @@
-import { NestFactory } from '@nestjs/core';
-import { AppModule, ObserveInstrument } from './app.module.js';
-import { WsAdapter } from '@nestjs/platform-ws';
 import { ValidationPipe } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
+import * as express from 'express';
+import { join } from 'node:path';
+import { AppModule, ObserveInstrument } from './app.module.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
@@ -20,7 +21,6 @@ async function bootstrap() {
   // Configure Session middleware
   app.use(cookieParser());
 
-
   // Global API prefix
   // app.setGlobalPrefix('api');
 
@@ -32,6 +32,9 @@ async function bootstrap() {
       transform: true,
     }),
   );
+
+  // Media Storage
+  app.use('/uploads', express.static(join(process.cwd(), 'uploads')));
 
   const port = process.env.PORT!;
   const localhost = process.env.LOCALHOST!;
