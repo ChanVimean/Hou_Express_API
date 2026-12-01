@@ -5,7 +5,6 @@ import { AppService } from './app.service.js';
 import { ConfigModule } from '@nestjs/config';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { ChatModule } from './modules/chat/chat.module.js';
-import { ChatGateway } from './modules/chat/chat.gateway.js';
 import { PrismaModule } from './database/prisma.module.js';
 import { ProductsModule } from './modules/products/products.module.js';
 import { TicketsModule } from './modules/tickets/tickets.module.js';
@@ -42,9 +41,8 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     ConversationsModule,
     MessagesModule,
     FacebookModule,
-    ChatModule
   ],
   controllers: [AppController],
-  providers: [AppService, ChatGateway],
+  providers: [AppService],
 })
 export class AppModule {}
