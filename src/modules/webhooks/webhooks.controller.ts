@@ -35,7 +35,6 @@ export class WebhooksController {
     }
 
     await this.webhooksService.handleWebhook(body);
-    console.log(JSON.stringify(body, null, 2));
     return 'EVENT_RECEIVED';
   }
 }

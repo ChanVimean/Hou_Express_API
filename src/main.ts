@@ -2,6 +2,7 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule, ObserveInstrument } from './app.module.js';
 import { ValidationPipe } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
+import { allowLocalFrontendOrigin } from './common/cors-origin.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
@@ -11,7 +12,7 @@ async function bootstrap() {
 
   // Enable CORS for your Next.js frontend
   app.enableCors({
-    origin: 'http://localhost:3000', // Local Front-End
+    origin: allowLocalFrontendOrigin,
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
     credentials: true, // Required for cookies/authorization headers
   });

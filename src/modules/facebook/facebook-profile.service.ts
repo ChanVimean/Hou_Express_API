@@ -1,5 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { FacebookPageCredentialService } from './facebook-page-credential.service.js';
 type FacebookUserProfile = {
   id: string;
   first_name?: string;
@@ -11,12 +12,16 @@ type FacebookUserProfile = {
 export class FacebookProfileService {
   private readonly logger = new Logger(FacebookProfileService.name);
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    @Optional() private readonly pageCredentials?: FacebookPageCredentialService,
+  ) {}
 
-  async getUserProfile(psid: string): Promise<FacebookUserProfile | null> {
+  async getUserProfile(psid: string, metaPageId?: string): Promise<FacebookUserProfile | null> {
     const version = this.config.getOrThrow<string>('FACEBOOK_GRAPH_VERSION');
-
-    const token = this.config.getOrThrow<string>('META_PAGE_ACCESS_TOKEN');
+    const token = metaPageId && this.pageCredentials
+      ? await this.pageCredentials.resolve(metaPageId)
+      : this.config.getOrThrow<string>('META_PAGE_ACCESS_TOKEN');
 
     const url = new URL(
       `https://graph.facebook.com/${version}/${encodeURIComponent(psid)}`,

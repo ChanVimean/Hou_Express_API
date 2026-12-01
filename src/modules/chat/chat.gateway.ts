@@ -11,13 +11,14 @@ import { Namespace, Server, Socket } from 'socket.io';
 import { PrismaService } from '../../database/prisma.service.js';
 import { Logger } from '@nestjs/common';
 import { NewMessageEvent } from './types/inbox-event.type.js';
+import { allowLocalFrontendOrigin } from '../../common/cors-origin.js';
 @WebSocketGateway({
   namespace: '/inbox',
 
   transports: ['websocket', 'polling'],
 
   cors: {
-    origin: 'http://localhost:3000',
+    origin: allowLocalFrontendOrigin,
     credentials: true,
     methods: ['GET', 'POST'],
   },
