@@ -3,10 +3,9 @@ import { ConfigModule } from '@nestjs/config';
 import { createObserveModule } from '@nestjs/observe';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
-import { StorageModule } from './common/storage/storage.module.js';
+import { StorageModule } from './common/assets/storage.module.js';
 import { PrismaModule } from './database/prisma.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
-import { ChatGateway } from './modules/chat/chat.gateway.js';
 import { ChatModule } from './modules/chat/chat.module.js';
 import { ConversationsModule } from './modules/conversations/conversations.module.js';
 import { FacebookPagesModule } from './modules/facebook-pages/facebook-pages.module.js';
@@ -45,10 +44,9 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     ConversationsModule,
     MessagesModule,
     FacebookModule,
-    ChatModule,
     MembersModule,
   ],
   controllers: [AppController],
-  providers: [AppService, ChatGateway],
+  providers: [AppService],
 })
 export class AppModule {}

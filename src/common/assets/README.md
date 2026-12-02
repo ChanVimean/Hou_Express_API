@@ -71,9 +71,9 @@ The feature module owns the database record. Storage owns the physical file.
 
 ---
 
-# Usage
+## Usage
 
-## 1. Inject StorageService
+### 1. Inject StorageService
 
 StorageModule is registered globally in AppModule.
 
@@ -233,9 +233,9 @@ await this.storageService.ensureDirectory('products/gallery');
 
 ---
 
-# Example: Members Profile Upload
+## Example: Members Profile Upload
 
-## Controller
+### Controller
 
 Multer's default memory storage is used to receive the file as a Buffer.
 
@@ -294,7 +294,7 @@ async uploadProfile(
 
 ---
 
-# Example: Replace Profile
+## Example: Replace Profile
 
 ```typescript
 async replaceProfile(
@@ -314,7 +314,7 @@ async replaceProfile(
 
 ---
 
-# Example: Remove Profile
+## Example: Remove Profile
 
 ```typescript
 async removeProfile(profilePath: string) {
@@ -326,7 +326,7 @@ async removeProfile(profilePath: string) {
 
 ---
 
-# Important Rules
+## Important Rules
 
 1. Only store files inside the `uploads/` directory.
 2. Never accept an arbitrary filesystem path from the client.
