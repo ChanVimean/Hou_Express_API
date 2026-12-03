@@ -17,6 +17,7 @@ import { MessagesModule } from './modules/messages/messages.module.js';
 import { ProductsModule } from './modules/products/products.module.js';
 import { TicketsModule } from './modules/tickets/tickets.module.js';
 import { WebhooksModule } from './modules/webhooks/webhooks.module.js';
+import { TicketCategoriesModule } from './modules/ticket-categories/ticket-categories.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -47,6 +48,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     FacebookModule,
     MembersModule,
     AccessControlModule,
+    TicketCategoriesModule,
   ],
   controllers: [AppController],
   providers: [AppService],
