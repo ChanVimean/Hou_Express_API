@@ -5,6 +5,7 @@ import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { StorageModule } from './common/assets/storage.module.js';
 import { PrismaModule } from './database/prisma.module.js';
+import { AccessControlModule } from './modules/access-control/access-control.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { ChatModule } from './modules/chat/chat.module.js';
 import { ConversationsModule } from './modules/conversations/conversations.module.js';
@@ -16,7 +17,6 @@ import { MessagesModule } from './modules/messages/messages.module.js';
 import { ProductsModule } from './modules/products/products.module.js';
 import { TicketsModule } from './modules/tickets/tickets.module.js';
 import { WebhooksModule } from './modules/webhooks/webhooks.module.js';
-import { AccessControlModule } from './modules/access-control/access-control.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
