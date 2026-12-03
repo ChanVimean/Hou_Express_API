@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import {
   ConnectedSocket,
   MessageBody,
@@ -7,11 +8,10 @@ import {
   WebSocketGateway,
   WebSocketServer,
 } from '@nestjs/websockets';
-import { Namespace, Server, Socket } from 'socket.io';
-import { PrismaService } from '../../database/prisma.service.js';
-import { Logger } from '@nestjs/common';
-import { NewMessageEvent } from './types/inbox-event.type.js';
+import { Namespace, Socket } from 'socket.io';
 import { allowLocalFrontendOrigin } from '../../common/cors-origin.js';
+import { PrismaService } from '../../database/prisma.service.js';
+import type { NewMessageEvent } from './types/inbox-event.types.js';
 @WebSocketGateway({
   namespace: '/inbox',
 

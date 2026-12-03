@@ -1,7 +1,9 @@
-import { NestFactory } from '@nestjs/core';
-import { AppModule, ObserveInstrument } from './app.module.js';
 import { ValidationPipe } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
+import * as express from 'express';
+import { join } from 'node:path';
+import { AppModule, ObserveInstrument } from './app.module.js';
 import { allowLocalFrontendOrigin } from './common/cors-origin.js';
 
 async function bootstrap() {
@@ -14,12 +16,11 @@ async function bootstrap() {
   app.enableCors({
     origin: allowLocalFrontendOrigin,
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
-    credentials: true, // Required for cookies/authorization headers
+    credentials: true,
   });
 
   // Configure Session middleware
   app.use(cookieParser());
-
 
   // Global API prefix
   // app.setGlobalPrefix('api');
@@ -32,6 +33,9 @@ async function bootstrap() {
       transform: true,
     }),
   );
+
+  // Media Storage
+  app.use('/uploads', express.static(join(process.cwd(), 'uploads')));
 
   const port = process.env.PORT!;
   const localhost = process.env.LOCALHOST!;

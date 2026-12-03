@@ -1,15 +1,16 @@
 import {
-  Injectable,
   ConflictException,
-  UnauthorizedException,
+  Injectable,
   InternalServerErrorException,
+  UnauthorizedException,
 } from '@nestjs/common';
-import { createHash, randomUUID } from 'node:crypto';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
-import { RegisterDto } from './dto/register.dto.js';
-import { LoginDto } from './dto/login.dto.js';
+import type { StringValue } from 'ms';
+import { createHash, randomUUID } from 'node:crypto';
 import { PrismaService } from '../../database/prisma.service.js';
+import { LoginDto } from './dto/login.dto.js';
+import { RegisterDto } from './dto/register.dto.js';
 
 @Injectable()
 export class AuthService {
@@ -111,11 +112,14 @@ export class AuthService {
         secret: process.env.JWT_ACCESS_SECRET,
         expiresIn: '15m',
       }),
-      this.jwtService.signAsync({ ...payload, type: 'refresh' }, {
-        secret: process.env.JWT_REFRESH_SECRET,
-        expiresIn: '7d',
-        jwtid: refreshJti,
-      }),
+      this.jwtService.signAsync(
+        { ...payload, type: 'refresh' },
+        {
+          secret: process.env.JWT_REFRESH_SECRET,
+          expiresIn: '7d',
+          jwtid: refreshJti,
+        },
+      ),
     ]);
 
     await this.prisma.refreshSession.create({
@@ -147,7 +151,8 @@ export class AuthService {
   }
 
   async refresh(refreshToken: string | undefined) {
-    if (!refreshToken) throw new UnauthorizedException('Refresh token is required');
+    if (!refreshToken)
+      throw new UnauthorizedException('Refresh token is required');
     let payload: { sub?: string; email?: string; jti?: string; type?: string };
     try {
       payload = await this.jwtService.verifyAsync(refreshToken, {
@@ -161,26 +166,54 @@ export class AuthService {
     }
     const session = await this.prisma.refreshSession.findUnique({
       where: { tokenHash: this.hashToken(refreshToken) },
-      include: { user: true },
+      include: {
+        user: {
+          include: {
+            role: true,
+          },
+        },
+      },
     });
-    if (!session || session.revokedAt || session.expiresAt <= new Date() || session.userId !== payload.sub || session.user.status !== 1) {
+    if (
+      !session ||
+      session.revokedAt ||
+      session.expiresAt <= new Date() ||
+      session.userId !== payload.sub ||
+      session.user.status !== 1
+    ) {
       throw new UnauthorizedException('Refresh session is invalid');
     }
     const newRefreshToken = await this.jwtService.signAsync(
       { sub: session.user.id, email: session.user.email, type: 'refresh' },
-      { secret: process.env.JWT_REFRESH_SECRET, expiresIn: '7d', jwtid: randomUUID() },
+      {
+        secret: process.env.JWT_REFRESH_SECRET,
+        expiresIn: '7d',
+        jwtid: randomUUID(),
+      },
     );
     const accessToken = await this.jwtService.signAsync(
-      { sub: session.user.id, email: session.user.email },
-      { secret: process.env.JWT_ACCESS_SECRET, expiresIn: '15m' },
+      {
+        sub: session.user.id,
+        email: session.user.email,
+        role: session.user.role.name,
+      },
+      {
+        secret: process.env.JWT_ACCESS_SECRET,
+        expiresIn: (process.env.JWT_ACCESS_EXPIRES_IN ?? '60m') as StringValue,
+      },
     );
     const replaced = await this.prisma.refreshSession.updateMany({
       where: { id: session.id, revokedAt: null },
       data: { revokedAt: new Date() },
     });
-    if (replaced.count !== 1) throw new UnauthorizedException('Refresh token has already been used');
+    if (replaced.count !== 1)
+      throw new UnauthorizedException('Refresh token has already been used');
     await this.prisma.refreshSession.create({
-      data: { userId: session.user.id, tokenHash: this.hashToken(newRefreshToken), expiresAt: session.expiresAt },
+      data: {
+        userId: session.user.id,
+        tokenHash: this.hashToken(newRefreshToken),
+        expiresAt: session.expiresAt,
+      },
     });
     return { accessToken, refreshToken: newRefreshToken };
   }

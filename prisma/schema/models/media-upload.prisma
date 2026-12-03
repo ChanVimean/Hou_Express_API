@@ -1,16 +1,16 @@
 model MediaUpload {
-  id                   String           @id @default(cuid())
-  uploadId             String           @unique @db.VarChar(128)
-  clientMessageId      String?          @unique @db.VarChar(128)
-  conversationId       String           @db.VarChar(191)
-  agentId              String           @db.Char(36)
-  status               MediaUploadStatus @default(UPLOADING)
-  result               Json?
-  createdAt            DateTime         @default(now())
-  updatedAt            DateTime         @updatedAt
-  expiresAt            DateTime
+  id                      String                @id @default(cuid())
+  uploadId                String                @unique @db.VarChar(128)
+  clientMessageId         String?               @unique @db.VarChar(128)
+  conversationId          String                @db.VarChar(191)
+  agentId                 String                @db.Char(36)
+  status                  MediaUploadStatus     @default(UPLOADING)
+  result                  Json?
+  createdAt               DateTime              @default(now())
+  updatedAt               DateTime              @updatedAt
+  expiresAt               DateTime
   cancellationRequestedAt DateTime?
-  attachments          TemporaryAttachment[]
+  attachments             TemporaryAttachment[]
 
   @@index([conversationId, status])
   @@index([expiresAt, status])
@@ -18,17 +18,17 @@ model MediaUpload {
 }
 
 model TemporaryAttachment {
-  id            String      @id @default(cuid())
-  mediaUploadId String
-  storageKey    String      @db.VarChar(255)
-  originalName  String      @db.VarChar(255)
-  mimeType      String      @db.VarChar(150)
-  size          Int
-  type          String      @db.VarChar(20)
-  deliveryStatus String     @default("PENDING") @db.VarChar(20)
+  id                 String      @id @default(cuid())
+  mediaUploadId      String
+  storageKey         String      @db.VarChar(255)
+  originalName       String      @db.VarChar(255)
+  mimeType           String      @db.VarChar(150)
+  size               Int
+  type               String      @db.VarChar(20)
+  deliveryStatus     String      @default("PENDING") @db.VarChar(20)
   confirmedMessageId String?
-  createdAt     DateTime    @default(now())
-  mediaUpload   MediaUpload @relation(fields: [mediaUploadId], references: [id], onDelete: Cascade)
+  createdAt          DateTime    @default(now())
+  mediaUpload        MediaUpload @relation(fields: [mediaUploadId], references: [id], onDelete: Cascade)
 
   @@index([mediaUploadId])
   @@map("temporary_attachments")
