@@ -3,6 +3,7 @@ model FacebookPage {
   metaPageId String  @unique
   name       String
   isActive   Boolean @default(true)
+  pageAccessTokenEncrypted String? @db.Text @map("page_access_token_encrypted")
 
   conversations Conversation[]
 

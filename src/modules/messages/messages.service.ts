@@ -755,6 +755,7 @@ export class MessagesService {
           customerName: true,
           customerProfilePic: true,
           customerProfileUpdatedAt: true,
+          page: { select: { metaPageId: true } },
         },
       });
 
@@ -779,6 +780,7 @@ export class MessagesService {
       // 3. Request customer profile from Facebook
       const profile = await this.facebookProfile.getUserProfile(
         conversation.customerPsid,
+        conversation.page.metaPageId,
       );
 
       if (!profile) return;

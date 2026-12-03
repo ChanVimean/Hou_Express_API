@@ -9,6 +9,7 @@ import {
   WebSocketServer,
 } from '@nestjs/websockets';
 import { Namespace, Socket } from 'socket.io';
+import { allowLocalFrontendOrigin } from '../../common/cors-origin.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import type { NewMessageEvent } from './types/inbox-event.types.js';
 @WebSocketGateway({
@@ -17,7 +18,7 @@ import type { NewMessageEvent } from './types/inbox-event.types.js';
   transports: ['websocket', 'polling'],
 
   cors: {
-    origin: 'http://localhost:3000',
+    origin: allowLocalFrontendOrigin,
     credentials: true,
     methods: ['GET', 'POST'],
   },
