@@ -1,9 +1,9 @@
 model FacebookPage {
-  id         String  @id @default(cuid())
-  metaPageId String  @unique
-  name       String
-  isActive   Boolean @default(true)
-  pageAccessTokenEncrypted String? @db.Text @map("page_access_token_encrypted")
+  id                       String  @id @default(cuid())
+  metaPageId               String  @unique
+  name                     String
+  isActive                 Boolean @default(true)
+  pageAccessTokenEncrypted String? @map("page_access_token_encrypted") @db.Text
 
   conversations Conversation[]
 
