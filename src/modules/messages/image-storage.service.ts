@@ -55,6 +55,20 @@ const DOCUMENT_FORMATS = [
 const VIDEO_FORMATS = [
   { mimeType: 'video/mp4', extensions: ['mp4'], matches: (b: Buffer) => b.length >= 12 && b.subarray(4, 8).toString('ascii') === 'ftyp' },
 ];
+const MIME_EXTENSIONS: Record<string, string[]> = {
+  'image/jpeg': ['jpg', 'jpeg'],
+  'image/png': ['png'],
+  'image/gif': ['gif'],
+  'image/webp': ['webp'],
+  'video/mp4': ['mp4'],
+  'audio/mpeg': ['mp3'],
+  'audio/wav': ['wav'],
+  'audio/mp4': ['m4a', 'mp4'],
+  'audio/webm': ['webm'],
+  'audio/ogg': ['ogg', 'oga'],
+  'application/pdf': ['pdf'],
+};
+
 const AUDIO_FORMATS = [
   { mimeType: 'audio/mpeg', extension: 'mp3', extensions: ['mp3'], matches: (b: Buffer) => b.length >= 3 && (b.subarray(0, 3).toString('ascii') === 'ID3' || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0)) },
   { mimeType: 'audio/wav', extension: 'wav', extensions: ['wav'], matches: (b: Buffer) => b.length >= 12 && b.subarray(0, 4).toString('ascii') === 'RIFF' && b.subarray(8, 12).toString('ascii') === 'WAVE' },
@@ -96,21 +110,52 @@ export class ImageStorageService {
     await Promise.all(images.map((image) => unlink(join(this.storageDirectory, image.fileName)).catch(() => undefined)));
   }
 
-  async open(attachmentId: string, mimeType: string, originalName?: string) {
-    if (!/^[0-9a-f-]{36}$/i.test(attachmentId)) return null;
-    const extension = (originalName?.split('.').pop() ?? 'bin').toLowerCase().replace(/[^a-z0-9]/g, '');
-    if (!extension) return null;
-    const fileName = `${attachmentId}.${extension}`;
-    const path = join(this.storageDirectory, fileName);
-    try {
-      const info = await stat(path);
-      return { stream: createReadStream(path), path, fileName, mimeType, size: info.size };
-    } catch {
-      return null;
+  async persistFromBytes(buffer: Buffer, type: AttachmentType, originalName?: string, id?: string): Promise<StoredImage> {
+    const formats = type === 'image' ? IMAGE_FORMATS : type === 'video' ? VIDEO_FORMATS : type === 'audio' ? AUDIO_FORMATS : DOCUMENT_FORMATS;
+    const format = formats.find((item) => item.matches(buffer));
+    if (!format) {
+      throw new UnsupportedMediaTypeException('Attachment bytes do not match a supported media type');
     }
+    const allowedExtensions = 'extensions' in format ? format.extensions : [format.extension];
+    const name = originalName && hasAllowedExtension(originalName, allowedExtensions)
+      ? originalName
+      : `attachment.${allowedExtensions[0]}`;
+    return this.store({
+      originalname: name,
+      mimetype: format.mimeType,
+      size: buffer.length,
+      buffer,
+    }, type, id);
   }
 
-  private async store(file: UploadedImageFile, type: AttachmentType): Promise<StoredImage> {
+  async open(attachmentId: string, mimeType: string, originalName?: string) {
+    if (!/^[0-9a-f-]{36}$/i.test(attachmentId)) return null;
+    const extensions = this.candidateExtensions(mimeType, originalName);
+    for (const extension of extensions) {
+      const fileName = `${attachmentId}.${extension}`;
+      const path = join(this.storageDirectory, fileName);
+      try {
+        const info = await stat(path);
+        return { stream: createReadStream(path), path, fileName, mimeType, size: info.size };
+      } catch {
+        continue;
+      }
+    }
+    return null;
+  }
+
+  private candidateExtensions(mimeType: string, originalName?: string) {
+    const extensions: string[] = [];
+    const fromName = originalName?.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (fromName) extensions.push(fromName);
+    const fromMime = MIME_EXTENSIONS[mimeType.split(';')[0].trim().toLowerCase()] ?? [];
+    for (const extension of fromMime) {
+      if (!extensions.includes(extension)) extensions.push(extension);
+    }
+    return extensions;
+  }
+
+  private async store(file: UploadedImageFile, type: AttachmentType, existingId?: string): Promise<StoredImage> {
     if (!file.buffer?.length || file.size !== file.buffer.length) throw new BadRequestException('Invalid image upload');
     if (file.size > MAX_IMAGE_BYTES) throw new PayloadTooLargeException('Each image must be 10 MB or smaller');
     const formats = type === 'image' ? IMAGE_FORMATS : type === 'video' ? VIDEO_FORMATS : type === 'audio' ? AUDIO_FORMATS : DOCUMENT_FORMATS;
@@ -133,12 +178,32 @@ export class ImageStorageService {
             : 'Unsupported or invalid document format',
       );
     }
-    const id = randomUUID();
+    const id = existingId ?? randomUUID();
     const storedFileName = `${id}.${extension}`;
     const displayName = hasAllowedExtension(file.originalname, allowedExtensions)
       ? file.originalname
       : `voice.${extension}`;
-    await writeFile(join(this.storageDirectory, storedFileName), file.buffer, { flag: 'wx' });
+    const storedPath = join(this.storageDirectory, storedFileName);
+    try {
+      await writeFile(storedPath, file.buffer, { flag: 'wx' });
+    } catch (error) {
+      if (existingId && error && typeof error === 'object' && 'code' in error && error.code === 'EEXIST') {
+        const existing = await this.open(id, format.mimeType, displayName);
+        if (existing) {
+          return {
+            id,
+            mimeType: format.mimeType,
+            fileName: storedFileName,
+            originalName: displayName,
+            size: existing.size,
+            buffer: file.buffer,
+            url: `/api/v1/attachments/${id}/download`,
+            type,
+          };
+        }
+      }
+      throw error;
+    }
     return {
       id,
       mimeType: format.mimeType,

@@ -1,6 +1,7 @@
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
+import { IoAdapter } from '@nestjs/platform-socket.io';
 import * as express from 'express';
 import { join } from 'node:path';
 import { AppModule, ObserveInstrument } from './app.module.js';
@@ -11,6 +12,7 @@ async function bootstrap() {
     instrument: ObserveInstrument,
     rawBody: true,
   });
+  app.useWebSocketAdapter(new IoAdapter(app));
 
   // Enable CORS for your Next.js frontend
   app.enableCors({

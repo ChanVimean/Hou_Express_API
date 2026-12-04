@@ -7,11 +7,17 @@ model Conversation {
   customerProfilePic       String?            @db.Text
   customerProfileUpdatedAt DateTime?
   status                   ConversationStatus @default(OPEN)
+  assignedAgentId          String?            @map("assigned_agent_id") @db.Char(36)
+  salesStatus              SalesStatus        @default(PENDING) @map("sales_status")
+  salesStatusChangedById   String?            @map("sales_status_changed_by_id") @db.Char(36)
+  salesStatusChangedAt     DateTime?          @map("sales_status_changed_at") @db.DateTime(3)
 
   lastMessage   String?   @db.Text
   lastMessageAt DateTime?
 
   page FacebookPage @relation(fields: [pageId], references: [id])
+  assignedAgent User? @relation("AssignedConversations", fields: [assignedAgentId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  salesStatusChangedBy User? @relation("ConversationSalesStatusChanges", fields: [salesStatusChangedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
 
   messages Message[]
 
@@ -21,5 +27,7 @@ model Conversation {
   @@unique([pageId, customerPsid])
   @@index([pageId, lastMessageAt])
   @@index([pageId, status])
+  @@index([pageId, assignedAgentId])
+  @@index([pageId, salesStatus])
   @@map("conversations")
 }

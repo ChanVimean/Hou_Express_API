@@ -24,6 +24,8 @@ import { UploadOperationService } from './upload-operation.service.js';
 import { uploadDiagnostic } from './upload-diagnostic.js';
 import { prepareAudioForFacebookUpload } from './audio-facebook-prepare.js';
 import { agentCanReplyInInbox } from './inbox-reply-permission.js';
+import { fetchTrustedFacebookMedia } from './trusted-facebook-media.js';
+import type { AttachmentType } from './image-storage.service.js';
 
 @Injectable()
 export class MessagesService {
@@ -571,11 +573,12 @@ export class MessagesService {
   }
 
   async saveIncomingMessage(data: IncomingMessage) {
+    const persistedAttachments = await this.persistIncomingAttachments(data.attachments);
     // Retry limited database conflicts
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
         // Save data and commit transaction
-        const result = await this.saveMessageTransaction(data);
+        const result = await this.saveMessageTransaction(data, persistedAttachments);
         // Notify connected agents
         if (result.status === 'SAVED') {
           this.logger.debug(JSON.stringify({
@@ -589,6 +592,12 @@ export class MessagesService {
               pageId: result.pageId,
               conversationId: result.conversationId,
               messageId: result.message.id,
+            });
+            this.chatGetway.emitConversationUpdated({
+              pageId: result.pageId,
+              conversationId: result.conversationId,
+              messageId: result.message.id,
+              reason: 'COMMUNICATION',
             });
           } catch (error) {
             this.logger.error(
@@ -630,7 +639,56 @@ export class MessagesService {
     throw new Error('Unable to save incoming message');
   }
 
-  private async saveMessageTransaction(data: IncomingMessage) {
+  private async persistIncomingAttachments(attachments: IncomingMessage['attachments']) {
+    if (!attachments?.length) return undefined;
+    const stored: Array<{
+      id: string;
+      type: string;
+      payload: { url: string | null; name?: string; mimeType?: string; size?: number };
+    }> = [];
+    for (const attachment of attachments) {
+      const url = attachment.payload?.url ?? null;
+      const type = attachment.type;
+      if (!url || !this.isPersistableIncomingType(type)) {
+        stored.push({ id: randomUUID(), type, payload: { url } });
+        continue;
+      }
+      try {
+        const remote = await fetchTrustedFacebookMedia(url);
+        const file = await this.imageStorage.persistFromBytes(remote.buffer, type);
+        stored.push({
+          id: file.id,
+          type,
+          payload: {
+            url: file.url,
+            name: file.originalName,
+            mimeType: file.mimeType,
+            size: file.size,
+          },
+        });
+      } catch (error) {
+        this.logger.warn(
+          `Incoming ${type} attachment was not persisted; keeping the provider URL`,
+          error instanceof Error ? error.message : String(error),
+        );
+        stored.push({ id: randomUUID(), type, payload: { url } });
+      }
+    }
+    return stored;
+  }
+
+  private isPersistableIncomingType(type: string): type is AttachmentType {
+    return type === 'image' || type === 'video' || type === 'audio' || type === 'file';
+  }
+
+  private async saveMessageTransaction(
+    data: IncomingMessage,
+    persistedAttachments?: Array<{
+      id: string;
+      type: string;
+      payload: { url: string | null; name?: string; mimeType?: string; size?: number };
+    }>,
+  ) {
     return this.prisma.$transaction(async (tx) => {
       // 1. Find connected Facebook Page
       const page = await tx.facebookPage.findUnique({
@@ -690,15 +748,7 @@ export class MessagesService {
 
           text: data.text ?? null,
 
-          attachments: data.attachments?.length
-            ? data.attachments.map((attachment) => ({
-                id: randomUUID(),
-                type: attachment.type,
-                payload: {
-                  url: attachment.payload?.url ?? null,
-                },
-              }))
-            : Prisma.DbNull,
+          attachments: persistedAttachments?.length ? persistedAttachments : Prisma.DbNull,
 
           sentAt: data.sentAt,
         },

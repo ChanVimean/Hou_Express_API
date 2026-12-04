@@ -1,5 +1,5 @@
 function isLocalDevHost(hostname: string) {
-  if (hostname === "localhost" || hostname === "127.0.0.1") return true;
+  if (hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1") return true;
   if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(hostname)) return true;
   if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname)) return true;
   return false;
@@ -19,8 +19,9 @@ export function allowLocalFrontendOrigin(
     const local =
       (url.protocol === "http:" || url.protocol === "https:") &&
       isLocalDevHost(url.hostname);
-    callback(local ? null : new Error("Origin not allowed"), local);
+    // Engine.IO treats callback(Error) as a websocket transport failure.
+    callback(null, local);
   } catch {
-    callback(new Error("Origin not allowed"), false);
+    callback(null, false);
   }
 }

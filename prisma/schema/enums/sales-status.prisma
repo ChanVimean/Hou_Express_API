@@ -1,0 +1,6 @@
+enum SalesStatus {
+  CLOSE_WIN
+  CLOSE_LOST
+  PENDING
+  NOT_QUALIFIED
+}

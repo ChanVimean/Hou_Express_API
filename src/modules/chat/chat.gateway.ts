@@ -11,12 +11,12 @@ import {
 import { Namespace, Socket } from 'socket.io';
 import { allowLocalFrontendOrigin } from '../../common/cors-origin.js';
 import { PrismaService } from '../../database/prisma.service.js';
-import type { NewMessageEvent } from './types/inbox-event.types.js';
+import type { ConversationUpdatedEvent, NewMessageEvent } from './types/inbox-event.types.js';
 @WebSocketGateway({
   namespace: '/inbox',
-
-  transports: ['websocket', 'polling'],
-
+  path: '/socket.io',
+  transports: ['polling', 'websocket'],
+  allowUpgrades: true,
   cors: {
     origin: allowLocalFrontendOrigin,
     credentials: true,
@@ -124,5 +124,9 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     this.server.to(room).emit('message:new', event);
 
     this.logger.log('Message event emitted');
+  }
+
+  emitConversationUpdated(event: ConversationUpdatedEvent) {
+    this.server.to(`page:${event.pageId}`).emit('conversation:updated', event);
   }
 }
