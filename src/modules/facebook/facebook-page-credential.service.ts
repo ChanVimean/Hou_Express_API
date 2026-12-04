@@ -22,7 +22,7 @@ export class FacebookPageCredentialService {
       return decryptPageToken(page.pageAccessTokenEncrypted, this.encryptionKey());
     }
     const storedCount = await this.prisma.facebookPage.count({
-      where: { pageAccessTokenEncrypted: { not: null } },
+      where: { pageAccessTokenEncrypted : { not: null } },
     });
     if (storedCount > 0) {
       throw new ServiceUnavailableException('This Facebook Page is not connected');
