@@ -10,13 +10,13 @@ model Message {
   attachments Json?
 
   sentAt       DateTime
-  createdAt    DateTime     @default(now())
-  firstSeenAt  DateTime?    @map("first_seen_at") @db.DateTime(3)
+  createdAt    DateTime             @default(now())
+  firstSeenAt  DateTime?            @map("first_seen_at") @db.DateTime(3)
   // NEW: Internal user who sent the message
-  agentId      String?      @map("agent_id") @db.Char(36)
-  conversation Conversation @relation(fields: [conversationId], references: [id])
+  agentId      String?              @map("agent_id") @db.Char(36)
+  conversation Conversation         @relation(fields: [conversationId], references: [id])
   // NEW: Relationship with User
-  agent        User?        @relation("AgentMessages", fields: [agentId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  agent        User?                @relation("AgentMessages", fields: [agentId], references: [id], onDelete: SetNull, onUpdate: Cascade)
   seenReceipts MessageSeenReceipt[]
 
   @@index([conversationId, sentAt])
