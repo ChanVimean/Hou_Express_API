@@ -15,9 +15,9 @@ model Conversation {
   lastMessage   String?   @db.Text
   lastMessageAt DateTime?
 
-  page FacebookPage @relation(fields: [pageId], references: [id])
-  assignedAgent User? @relation("AssignedConversations", fields: [assignedAgentId], references: [id], onDelete: SetNull, onUpdate: Cascade)
-  salesStatusChangedBy User? @relation("ConversationSalesStatusChanges", fields: [salesStatusChangedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  page                 FacebookPage @relation(fields: [pageId], references: [id])
+  assignedAgent        User?        @relation("AssignedConversations", fields: [assignedAgentId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  salesStatusChangedBy User?        @relation("ConversationSalesStatusChanges", fields: [salesStatusChangedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
 
   messages Message[]
 
