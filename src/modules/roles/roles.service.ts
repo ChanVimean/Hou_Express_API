@@ -18,7 +18,7 @@ export class RolesService {
     try {
       const role = await this.prisma.role.create({
         data: {
-          name: createRoleDto.name,
+          name: createRoleDto.name.toUpperCase(),
           description: createRoleDto.description,
         },
         include: {
@@ -88,7 +88,12 @@ export class RolesService {
     try {
       const role = await this.prisma.role.update({
         where: { id },
-        data: updateRoleDto,
+        data: {
+          ...updateRoleDto,
+          ...(updateRoleDto.name !== undefined
+            ? { name: updateRoleDto.name.toUpperCase() }
+            : {}),
+        },
         include: {
           _count: {
             select: {

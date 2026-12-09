@@ -15,8 +15,8 @@ model User {
   merchantFacebookPages          FacebookPage[]       @relation("MerchantFacebookPages")
   reviewedFacebookPages          FacebookPage[]       @relation("ReviewedFacebookPages")
 
-  roleId                         String               @map("role_id") @db.Char(36)
-  role                           Role                 @relation(fields: [roleId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  roleId String @map("role_id") @db.Char(36)
+  role   Role   @relation(fields: [roleId], references: [id], onDelete: Restrict, onUpdate: Cascade)
 
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamp(0)
   updatedAt DateTime? @updatedAt @map("updated_at") @db.Timestamp(0)
