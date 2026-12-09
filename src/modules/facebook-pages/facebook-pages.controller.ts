@@ -1,28 +1,62 @@
-import { Controller, Get, Param, Patch, Query, UseGuards } from '@nestjs/common';
-import { FacebookPagesService } from './facebook-pages.service.js';
+import { Body, Controller, Get, Param, Patch, Query, UseGuards } from '@nestjs/common';
+import { UserRoles } from '../../common/constants/role.constants.js';
+import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
+import { Roles } from '../../common/decorators/role.decorator.js';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
+import { RolesGuard } from '../../common/guards/role.guard.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
+import { InboxQueryDto } from '../conversations/dto/inbox-query.dto.js';
 import { FacebookConnectAuthGuard } from '../facebook/facebook-connect-auth.guard.js';
 import { FacebookPageCredentialService } from '../facebook/facebook-page-credential.service.js';
-import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
-import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
-import { InboxQueryDto } from '../conversations/dto/inbox-query.dto.js';
+import { ConnectionRequestQueryDto, ReviewConnectionRequestDto } from './dto/connection-request.dto.js';
+import { FacebookPagesService } from './facebook-pages.service.js';
 
 @Controller('facebook-pages')
 export class FacebookPagesController {
-   constructor(
+  constructor(
     private readonly facebookPagesService: FacebookPagesService,
     private readonly conversationsService: ConversationsService,
     private readonly pageCredentials: FacebookPageCredentialService,
   ) {}
+
   @Get()
-  findAll() {
-    return this.facebookPagesService.findAll();
+  @UseGuards(JwtAuthGuard)
+  findAll(@CurrentUser() user: { userId: string }) {
+    return this.facebookPagesService.findAll(user.userId);
+  }
+
+  @Get('connection-requests')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRoles.CEO)
+  connectionRequests(@CurrentUser() user: { userId: string }, @Query() query: ConnectionRequestQueryDto) {
+    return this.facebookPagesService.connectionRequests(user.userId, UserRoles.CEO, query.status);
+  }
+
+  @Get('my-connection-requests')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRoles.MERCHANT)
+  myConnectionRequests(@CurrentUser() user: { userId: string }, @Query() query: ConnectionRequestQueryDto) {
+    return this.facebookPagesService.connectionRequests(user.userId, UserRoles.MERCHANT, query.status);
+  }
+
+  @Patch('connection-requests/:pageId/approve')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRoles.CEO)
+  approve(@Param('pageId') pageId: string, @CurrentUser() user: { userId: string }, @Body() body: ReviewConnectionRequestDto) {
+    return this.pageCredentials.review(pageId, user.userId, 'APPROVED', body?.note);
+  }
+
+  @Patch('connection-requests/:pageId/reject')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRoles.CEO)
+  reject(@Param('pageId') pageId: string, @CurrentUser() user: { userId: string }, @Body() body: ReviewConnectionRequestDto) {
+    return this.pageCredentials.review(pageId, user.userId, 'REJECTED', body?.note);
   }
 
   @Patch(':pageId/disconnect')
   @UseGuards(FacebookConnectAuthGuard)
-  disconnect(@Param('pageId') pageId: string) {
-    return this.pageCredentials.disconnect(pageId);
+  disconnect(@Param('pageId') pageId: string, @CurrentUser() user: { userId: string }) {
+    return this.pageCredentials.disconnect(pageId, user.userId);
   }
 
   @Get(':pageId/conversations')

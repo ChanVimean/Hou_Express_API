@@ -1,12 +1,12 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { vi } from 'vitest';
 import { CommunicationStatus, InboxAssignmentScope } from './dto/inbox-query.dto.js';
 import { ConversationsService } from './conversations.service.js';
 
 function createService() {
   const prisma = {
-    facebookPage: { findFirst: vi.fn().mockResolvedValue({ id: 'page-1' }) },
-    user: { findFirst: vi.fn().mockResolvedValue({ id: 'agent-1' }) },
+    facebookPage: { findFirst: vi.fn().mockResolvedValue({ id: 'page-1', merchantId: null, connectionStatus: 'APPROVED', isActive: true }) },
+    user: { findFirst: vi.fn().mockResolvedValue({ id: 'agent-1', role: { name: 'STAFF' } }) },
     conversation: { findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn(), update: vi.fn() },
     message: {
       findFirst: vi.fn(), findMany: vi.fn(), groupBy: vi.fn().mockResolvedValue([]),
@@ -23,6 +23,34 @@ function createService() {
 }
 
 const query = { assignment: InboxAssignmentScope.INBOX, communication: CommunicationStatus.ALL };
+
+describe('ConversationsService Page authorization', () => {
+  it.each(['PENDING', 'REJECTED'])('does not list or count %s merchant conversations', async (connectionStatus) => {
+    const { service, prisma } = createService();
+    prisma.user.findFirst.mockResolvedValue({ id: 'agent-1', role: { name: 'MERCHANT' } });
+    prisma.facebookPage.findFirst.mockResolvedValue({ merchantId: 'agent-1', connectionStatus, isActive: false });
+    await expect(service.findByPage('page-1', 'agent-1', query)).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.metrics('page-1', 'agent-1', query)).rejects.toBeInstanceOf(NotFoundException);
+    expect(prisma.conversation.findMany).not.toHaveBeenCalled();
+  });
+
+  it.each([['MERCHANT', 'agent-1'], ['STAFF', null], ['CEO', undefined]])(
+    'scopes direct conversation and message lookup for %s', async (role, merchantId) => {
+      const { service, prisma } = createService();
+      prisma.user.findFirst.mockResolvedValue({ id: 'agent-1', role: { name: role } });
+      const page = { isActive: true, connectionStatus: 'APPROVED', ...(merchantId !== undefined ? { merchantId } : {}) };
+      await expect(service.findMessages('guessed', 'agent-1')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.updateSalesStatus('guessed', 'CLOSE_WIN', 'agent-1')).rejects.toBeInstanceOf(NotFoundException);
+      await expect(service.opened('guessed', 'message-1', 'agent-1')).rejects.toBeInstanceOf(NotFoundException);
+      expect(prisma.conversation.findFirst).toHaveBeenCalledWith({ where: { id: 'guessed', page } });
+      expect(prisma.message.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ conversation: { page } }),
+      }));
+      expect(prisma.conversation.update).not.toHaveBeenCalled();
+      expect(prisma.messageSeenReceipt.upsert).not.toHaveBeenCalled();
+    },
+  );
+});
 
 describe('ConversationsService inbox tracking', () => {
   it('counts unseen customer messages once even when several agents opened them', async () => {

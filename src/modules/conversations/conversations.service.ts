@@ -1,7 +1,8 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service.js';
 import { SalesStatus } from '../../generated/prisma/enums.js';
 import { ChatGateway } from '../chat/chat.gateway.js';
+import { inboxPageFilter, requireActivePage, requirePageActor, type PageActor } from '../facebook/facebook-page-access.js';
 import { MessagingPolicyService } from '../facebook/messaging-policy.service.js';
 import { CommunicationStatus, InboxAssignmentScope, InboxQueryDto } from './dto/inbox-query.dto.js';
 import { MessagesQueryDto } from './dto/messages-query.dto.js';
@@ -18,9 +19,9 @@ export class ConversationsService {
   ) {}
 
   async findByPage(pageId: string, agentId: string, query: InboxQueryDto) {
-    await this.requireActivePage(pageId);
-    await this.requireActiveAgent(agentId);
-    const snapshots = await this.loadSnapshots(pageId, agentId, query);
+    const actor = await requirePageActor(this.prisma, agentId);
+    await requireActivePage(this.prisma, pageId, actor);
+    const snapshots = await this.loadSnapshots(pageId, actor, query);
     const filtered = snapshots.filter(({ communicationStatus }) =>
       query.communication === CommunicationStatus.ALL
         || communicationStatus[query.communication.toLowerCase() as 'unread' | 'seen' | 'ignore'],
@@ -52,9 +53,9 @@ export class ConversationsService {
   }
 
   async metrics(pageId: string, agentId: string, query: InboxQueryDto) {
-    await this.requireActivePage(pageId);
-    await this.requireActiveAgent(agentId);
-    const snapshots = await this.loadSnapshots(pageId, agentId, {
+    const actor = await requirePageActor(this.prisma, agentId);
+    await requireActivePage(this.prisma, pageId, actor);
+    const snapshots = await this.loadSnapshots(pageId, actor, {
       assignment: query.assignment,
       communication: CommunicationStatus.ALL,
     });
@@ -80,8 +81,8 @@ export class ConversationsService {
   }
 
   async findMessages(conversationId: string, agentId: string, query: MessagesQueryDto = new MessagesQueryDto()) {
-    await this.requireActiveAgent(agentId);
-    const conversation = await this.prisma.conversation.findFirst({ where: { id: conversationId, page: { isActive: true } } });
+    const actor = await requirePageActor(this.prisma, agentId);
+    const conversation = await this.prisma.conversation.findFirst({ where: { id: conversationId, page: inboxPageFilter(actor) } });
     if (!conversation) throw new NotFoundException('Conversation not found');
     const beforeSentAt = query.beforeSentAt ? new Date(query.beforeSentAt) : undefined;
     const messages = await this.prisma.message.findMany({
@@ -118,18 +119,25 @@ export class ConversationsService {
   }
 
   async findOldestUnseen(conversationId: string, agentId: string) {
-    await this.requireActiveAgent(agentId);
+    const actor = await requirePageActor(this.prisma, agentId);
     const message = await this.prisma.message.findFirst({
       where: {
         conversationId,
         senderType: 'CUSTOMER',
         seenReceipts: { none: { seenAt: { not: null } } },
-        conversation: { page: { isActive: true } },
+        conversation: { page: inboxPageFilter(actor) },
       },
       select: { id: true, conversationId: true, sentAt: true },
       orderBy: [{ sentAt: 'asc' }, { id: 'asc' }],
     });
-    return message ? { ...message, isUnseen: true } : null;
+    if (message) return { ...message, isUnseen: true };
+
+    const conversation = await this.prisma.conversation.findFirst({
+      where: { id: conversationId, page: inboxPageFilter(actor) },
+      select: { id: true },
+    });
+    if (!conversation) throw new NotFoundException('Conversation not found');
+    return null;
   }
 
   async opened(conversationId: string, messageId: string, agentId: string) {
@@ -175,9 +183,9 @@ export class ConversationsService {
   }
 
   async seen(conversationId: string, messageId: string, agentId: string) {
-    await this.requireActiveAgent(agentId);
+    const actor = await requirePageActor(this.prisma, agentId);
     const message = await this.prisma.message.findFirst({
-      where: { id: messageId, conversationId, senderType: 'CUSTOMER', conversation: { page: { isActive: true } } },
+      where: { id: messageId, conversationId, senderType: 'CUSTOMER', conversation: { page: inboxPageFilter(actor) } },
       select: { id: true, sentAt: true, attachments: true, conversation: { select: { pageId: true } } },
     });
     if (!message) throw new NotFoundException('Customer message not found');
@@ -202,28 +210,28 @@ export class ConversationsService {
   }
 
   async updateSalesStatus(conversationId: string, salesStatus: SalesStatus, agentId: string) {
-    await this.requireActiveAgent(agentId);
-    const existing = await this.prisma.conversation.findFirst({
-      where: { id: conversationId, page: { isActive: true } }, select: { id: true, pageId: true },
-    });
+    const actor = await requirePageActor(this.prisma, agentId);
+    const where = { id: conversationId, page: inboxPageFilter(actor) };
+    const existing = await this.prisma.conversation.findFirst({ where, select: { id: true, pageId: true } });
     if (!existing) throw new NotFoundException('Conversation not found');
     const conversation = await this.prisma.conversation.update({
-      where: { id: conversationId },
+      where,
       data: { salesStatus, salesStatusChangedById: agentId, salesStatusChangedAt: new Date() },
       select: {
         id: true, pageId: true, salesStatus: true, salesStatusChangedAt: true,
         salesStatusChangedBy: { select: { id: true, name: true } },
       },
     });
-    this.chatGateway.emitConversationUpdated({ pageId: existing.pageId, conversationId, reason: 'SALES_STATUS' });
+    await this.chatGateway.emitConversationUpdated({ pageId: existing.pageId, conversationId, reason: 'SALES_STATUS' });
     return conversation;
   }
 
-  private async loadSnapshots(pageId: string, agentId: string, query: InboxQueryDto) {
+  private async loadSnapshots(pageId: string, actor: PageActor, query: InboxQueryDto) {
     const conversations = await this.prisma.conversation.findMany({
       where: {
         pageId,
-        ...(query.assignment === InboxAssignmentScope.MINE ? { assignedAgentId: agentId } : {}),
+        page: inboxPageFilter(actor),
+        ...(query.assignment === InboxAssignmentScope.MINE ? { assignedAgentId: actor.id } : {}),
         ...(query.assignment === InboxAssignmentScope.UNASSIGNED ? { assignedAgentId: null } : {}),
         ...(query.salesStatus ? { salesStatus: query.salesStatus } : {}),
       },
@@ -362,24 +370,15 @@ export class ConversationsService {
   }
 
   private async requireCustomerMessage(conversationId: string, messageId: string, agentId: string) {
-    await this.requireActiveAgent(agentId);
+    const actor = await requirePageActor(this.prisma, agentId);
     const message = await this.prisma.message.findFirst({
-      where: { id: messageId, conversationId, senderType: 'CUSTOMER', conversation: { page: { isActive: true } } },
+      where: { id: messageId, conversationId, senderType: 'CUSTOMER', conversation: { page: inboxPageFilter(actor) } },
       select: { id: true, sentAt: true, attachments: true, conversation: { select: { pageId: true } } },
     });
     if (!message) throw new NotFoundException('Customer message not found');
     return message;
   }
 
-  private async requireActivePage(pageId: string) {
-    const page = await this.prisma.facebookPage.findFirst({ where: { id: pageId, isActive: true }, select: { id: true } });
-    if (!page) throw new NotFoundException('Facebook Page not found');
-  }
-
-  private async requireActiveAgent(agentId: string) {
-    const agent = await this.prisma.user.findFirst({ where: { id: agentId, status: 1 }, select: { id: true } });
-    if (!agent) throw new ForbiddenException('Active agent account is required');
-  }
 
   private hasPlayableMedia(attachments: unknown) {
     return Array.isArray(attachments) && attachments.some((attachment) => {
@@ -390,7 +389,7 @@ export class ConversationsService {
   }
 
   private emitTracking(pageId: string, conversationId: string, messageId: string, unseenMessageCount?: number) {
-    this.chatGateway.emitConversationUpdated({
+    void this.chatGateway.emitConversationUpdated({
       pageId, conversationId, messageId, unseenMessageCount, reason: 'COMMUNICATION',
     });
   }

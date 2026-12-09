@@ -1,14 +1,30 @@
+enum PageConnectionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 model FacebookPage {
-  id                       String  @id @default(cuid())
-  metaPageId               String  @unique
+  id                       String               @id @default(cuid())
+  metaPageId               String               @unique
   name                     String
-  isActive                 Boolean @default(true)
-  pageAccessTokenEncrypted String? @map("page_access_token_encrypted") @db.Text
+  isActive                 Boolean              @default(false)
+  pageAccessTokenEncrypted String?              @map("page_access_token_encrypted") @db.Text
+  connectionStatus         PageConnectionStatus @default(PENDING)
+  merchantId               String?              @db.Char(36)
+  reviewedById             String?              @db.Char(36)
+  reviewedAt               DateTime?
+  reviewNote               String?              @db.VarChar(500)
+
+  merchant   User? @relation("MerchantFacebookPages", fields: [merchantId], references: [id], onDelete: Restrict)
+  reviewedBy User? @relation("ReviewedFacebookPages", fields: [reviewedById], references: [id], onDelete: SetNull)
 
   conversations Conversation[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([merchantId, connectionStatus, isActive])
+  @@index([reviewedById])
   @@map("facebook_pages")
 }

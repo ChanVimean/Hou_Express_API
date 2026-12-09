@@ -12,12 +12,41 @@ import { PrismaService } from '../../database/prisma.service.js';
 import { LoginDto } from './dto/login.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
 
+const SESSION_ID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
+
 @Injectable()
 export class AuthService {
+  private readonly revocationListeners = new Set<(sessionId: string) => void>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
   ) {}
+
+  onSessionRevoked(listener: (sessionId: string) => void) {
+    this.revocationListeners.add(listener);
+    return () => {
+      this.revocationListeners.delete(listener);
+    };
+  }
+
+  async verifySessionAccessToken(token: string) {
+    try {
+      const { sub, sid, exp } = await this.jwtService.verifyAsync<{
+        sub?: unknown; sid?: unknown; exp?: unknown;
+      }>(token);
+      if (
+        typeof sub === 'string' && sub &&
+        typeof sid === 'string' && SESSION_ID.test(sid) &&
+        typeof exp === 'number' && Number.isSafeInteger(exp)
+      ) {
+        return { userId: sub, sessionId: sid, expiresAt: exp * 1_000 };
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
 
   // REGISTER
   async register(dto: RegisterDto) {
@@ -106,24 +135,22 @@ export class AuthService {
       role: user.role.name,
     };
 
-    const refreshJti = randomUUID();
+    const sessionId = randomUUID();
     const [accessToken, refreshToken] = await Promise.all([
-      this.jwtService.signAsync(payload, {
-        secret: process.env.JWT_ACCESS_SECRET,
-        expiresIn: '15m',
-      }),
+      this.jwtService.signAsync({ ...payload, sid: sessionId }),
       this.jwtService.signAsync(
         { ...payload, type: 'refresh' },
         {
           secret: process.env.JWT_REFRESH_SECRET,
           expiresIn: '7d',
-          jwtid: refreshJti,
+          jwtid: sessionId,
         },
       ),
     ]);
 
     await this.prisma.refreshSession.create({
       data: {
+        id: sessionId,
         userId: user.id,
         tokenHash: this.hashToken(refreshToken),
         expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
@@ -183,12 +210,13 @@ export class AuthService {
     ) {
       throw new UnauthorizedException('Refresh session is invalid');
     }
+    const newSessionId = randomUUID();
     const newRefreshToken = await this.jwtService.signAsync(
       { sub: session.user.id, email: session.user.email, type: 'refresh' },
       {
         secret: process.env.JWT_REFRESH_SECRET,
         expiresIn: '7d',
-        jwtid: randomUUID(),
+        jwtid: newSessionId,
       },
     );
     const accessToken = await this.jwtService.signAsync(
@@ -196,9 +224,9 @@ export class AuthService {
         sub: session.user.id,
         email: session.user.email,
         role: session.user.role.name,
+        sid: newSessionId,
       },
       {
-        secret: process.env.JWT_ACCESS_SECRET,
         expiresIn: (process.env.JWT_ACCESS_EXPIRES_IN ?? '60m') as StringValue,
       },
     );
@@ -208,8 +236,10 @@ export class AuthService {
     });
     if (replaced.count !== 1)
       throw new UnauthorizedException('Refresh token has already been used');
+    this.notifySessionRevoked(session.id);
     await this.prisma.refreshSession.create({
       data: {
+        id: newSessionId,
         userId: session.user.id,
         tokenHash: this.hashToken(newRefreshToken),
         expiresAt: session.expiresAt,
@@ -219,14 +249,29 @@ export class AuthService {
   }
 
   // LOGOUT
-  async logout(refreshToken?: string) {
+  async logout(refreshToken?: string, accessToken?: string) {
+    let sessionId: string | undefined;
     if (refreshToken) {
+      const session = await this.prisma.refreshSession.findUnique({
+        where: { tokenHash: this.hashToken(refreshToken) },
+        select: { id: true },
+      });
+      sessionId = session?.id;
+    }
+    const access = !sessionId && accessToken ? await this.verifySessionAccessToken(accessToken) : null;
+    const id = sessionId ?? access?.sessionId;
+    if (id) {
       await this.prisma.refreshSession.updateMany({
-        where: { tokenHash: this.hashToken(refreshToken), revokedAt: null },
+        where: { id, userId: access?.userId, revokedAt: null },
         data: { revokedAt: new Date() },
       });
+      this.notifySessionRevoked(id);
     }
     return { message: 'Logout successful.' };
+  }
+
+  private notifySessionRevoked(sessionId: string) {
+    for (const listener of this.revocationListeners) listener(sessionId);
   }
 
   // ME

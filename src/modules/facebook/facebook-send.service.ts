@@ -6,7 +6,6 @@ import {
   HttpStatus,
   Injectable,
   Logger,
-  Optional,
   ServiceUnavailableException,
   UnprocessableEntityException,
 } from '@nestjs/common';
@@ -56,8 +55,10 @@ type FacebookSendErrorCode =
  * Sources: Messenger Platform error codes and Graph API error handling.
  */
 const MESSAGING_WINDOW_SUBCODES = new Set([2534022, 2018278, 2018065]);
-/** Graph pair for "(#10) App doesn't have Human Agent Tag Access." */
-const HUMAN_AGENT_PERMISSION_SUBCODE = 2534044;
+const HUMAN_AGENT_PERMISSION_SUBCODES = new Map([
+  [10, 2534044], // App doesn't have Human Agent Tag Access.
+  [100, 2018276], // Cannot tag messages with HUMAN_AGENT without prior approval.
+]);
 const TOKEN_INVALID_SUBCODES = new Set([458, 459, 460, 463, 464, 467, 492]);
 const RATE_LIMIT_CODES = new Set([
   4, 17, 32, 341, 613, 80000, 80001, 80002, 80003, 80004, 80005, 80006, 80008,
@@ -78,7 +79,7 @@ export class FacebookSendService {
 
   constructor(
     private readonly config: ConfigService,
-    @Optional() private readonly pageCredentials?: FacebookPageCredentialService,
+    private readonly pageCredentials: FacebookPageCredentialService,
   ) {}
 
   async sendMessage(input: {
@@ -90,7 +91,8 @@ export class FacebookSendService {
     uploadId?: string;
   }): Promise<{ message_id: string }> {
     const messaging = trustedMessaging(input.messaging);
-    const { version, accessToken } = await this.getConfiguration(input.pageMetaId);
+    const mode = messagingMode(messaging);
+    const { version, accessToken } = await this.getConfiguration(input.pageMetaId, mode);
     const url = `https://graph.facebook.com/${encodeURIComponent(version)}/${encodeURIComponent(input.pageMetaId)}/messages`;
     uploadDiagnostic(input.uploadId, 'facebook.text_send.started', { aborted: input.signal?.aborted ?? false });
 
@@ -129,7 +131,7 @@ export class FacebookSendService {
         body?.error,
         'facebook.text_send.failed',
         'Facebook rejected the message',
-        messagingMode(messaging),
+        mode,
       );
     }
 
@@ -144,6 +146,7 @@ export class FacebookSendService {
 
   async uploadAttachment(input: {
     pageMetaId: string;
+    messaging: FacebookMessagingPayload;
     buffer: Buffer;
     mimeType: string;
     fileName: string;
@@ -158,7 +161,8 @@ export class FacebookSendService {
       byteLength: input.buffer.length,
       aborted: input.signal?.aborted ?? false,
     });
-    const { version, accessToken } = await this.getConfiguration(input.pageMetaId);
+    const mode = messagingMode(trustedMessaging(input.messaging));
+    const { version, accessToken } = await this.getConfiguration(input.pageMetaId, mode);
     const form = new FormData();
     form.append(
       'message',
@@ -199,7 +203,8 @@ export class FacebookSendService {
     uploadId?: string;
   }): Promise<{ message_id: string }> {
     const messaging = trustedMessaging(input.messaging);
-    const { version, accessToken } = await this.getConfiguration(input.pageMetaId);
+    const mode = messagingMode(messaging);
+    const { version, accessToken } = await this.getConfiguration(input.pageMetaId, mode);
     const body = await this.facebookRequest<FacebookSendResponse>(
       `https://graph.facebook.com/${encodeURIComponent(version)}/${encodeURIComponent(input.pageMetaId)}/messages`,
       {
@@ -218,7 +223,7 @@ export class FacebookSendService {
       },
       'Facebook attachment send',
       input.uploadId,
-      messagingMode(messaging),
+      mode,
     );
     if (!body.message_id) {
       throw new BadGatewayException('Facebook did not return a message ID', {
@@ -253,7 +258,8 @@ export class FacebookSendService {
     uploadId?: string;
   }) {
     const messaging = trustedMessaging(input.messaging);
-    const { version, accessToken } = await this.getConfiguration(input.pageMetaId);
+    const mode = messagingMode(messaging);
+    const { version, accessToken } = await this.getConfiguration(input.pageMetaId, mode);
     const body = await this.facebookRequest<FacebookSendResponse>(
       `https://graph.facebook.com/${encodeURIComponent(version)}/${encodeURIComponent(input.pageMetaId)}/messages`,
       {
@@ -269,7 +275,7 @@ export class FacebookSendService {
       },
       'Facebook multiple-image send',
       input.uploadId,
-      messagingMode(messaging),
+      mode,
     );
     if (!body.message_id) throw new BadGatewayException('Facebook did not return a message ID', {
       errorCode: 'FACEBOOK_SEND_FAILED',
@@ -277,17 +283,14 @@ export class FacebookSendService {
     return { message_id: body.message_id };
   }
 
-  private async getConfiguration(pageMetaId: string) {
+  private async getConfiguration(pageMetaId: string, mode: 'STANDARD' | 'HUMAN_AGENT') {
     const version = this.config.get<string>('FACEBOOK_GRAPH_VERSION');
     if (!version) {
       throw new ServiceUnavailableException('Facebook Page messaging is not configured');
     }
-    const accessToken = this.pageCredentials
-      ? await this.pageCredentials.resolve(pageMetaId)
-      : this.config.get<string>('META_PAGE_ACCESS_TOKEN');
-    if (!accessToken) {
-      throw new ServiceUnavailableException('Facebook Page messaging is not configured');
-    }
+    const accessToken = await this.pageCredentials.resolve(pageMetaId, {
+      requireStoredToken: mode === 'HUMAN_AGENT',
+    });
     return { version, accessToken };
   }
 
@@ -337,7 +340,11 @@ export class FacebookSendService {
     mode?: 'STANDARD' | 'HUMAN_AGENT',
   ): never {
     this.logFacebookFailure(event, response.status, error, mode);
-    this.throwClassifiedFacebookError(classifyFacebookSendError(error), rejectedMessage);
+    const kind = classifyFacebookSendError(error);
+    if (mode === 'HUMAN_AGENT' && kind === 'FACEBOOK_MESSAGING_WINDOW_EXPIRED') {
+      throw messagingPolicyException('FACEBOOK_HUMAN_AGENT_WINDOW_EXPIRED');
+    }
+    this.throwClassifiedFacebookError(kind, rejectedMessage);
   }
 
   private handleTransportFailure(
@@ -418,7 +425,7 @@ export class FacebookSendService {
         );
       case 'FACEBOOK_HUMAN_AGENT_PERMISSION_REQUIRED':
         throw new UnprocessableEntityException(
-          'Facebook has not granted Human Agent access for this app',
+          'Facebook denied Human Agent tag access for this app. Check Human Agent under Permissions and Features in the Meta App Dashboard.',
           { errorCode: kind },
         );
       case 'FACEBOOK_TOKEN_INVALID':
@@ -462,7 +469,7 @@ function classifyFacebookSendError(
     return 'FACEBOOK_MESSAGING_WINDOW_EXPIRED';
   }
 
-  if (code === 10 && subcode === HUMAN_AGENT_PERMISSION_SUBCODE) {
+  if (code !== undefined && subcode !== undefined && HUMAN_AGENT_PERMISSION_SUBCODES.get(code) === subcode) {
     return 'FACEBOOK_HUMAN_AGENT_PERMISSION_REQUIRED';
   }
 

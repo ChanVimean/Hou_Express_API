@@ -1,20 +1,30 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable } from '@nestjs/common';
+import { UserRoles } from '../../common/constants/role.constants.js';
 import { PrismaService } from '../../database/prisma.service.js';
+import type { PageConnectionStatus } from '../../generated/prisma/enums.js';
+import { inboxPageFilter, requirePageActor } from '../facebook/facebook-page-access.js';
+import { connectionRequestSelect } from '../facebook/facebook-page-credential.service.js';
 
 @Injectable()
-export class FacebookPagesService { 
- constructor(private readonly prisma: PrismaService) {}
-  async findAll() {
-    return this.prisma.facebookPage.findMany({
-      select: {
-        id: true,
-        metaPageId: true,
-        name: true,
-        isActive: true,
-      },
+export class FacebookPagesService {
+  constructor(private readonly prisma: PrismaService) {}
 
-      orderBy: {
-        name: 'asc',
-      },
+  async findAll(userId: string) {
+    const actor = await requirePageActor(this.prisma, userId);
+    return this.prisma.facebookPage.findMany({
+      where: inboxPageFilter(actor),
+      select: { id: true, metaPageId: true, name: true, isActive: true },
+      orderBy: { name: 'asc' },
     });
-  }}
+  }
+
+  async connectionRequests(userId: string, role: 'CEO' | 'MERCHANT', status?: PageConnectionStatus) {
+    const actor = await requirePageActor(this.prisma, userId);
+    if (actor.role !== role) throw new ForbiddenException('You do not have permission');
+    return this.prisma.facebookPage.findMany({
+      where: { merchantId: role === UserRoles.MERCHANT ? actor.id : { not: null }, connectionStatus: status },
+      select: connectionRequestSelect,
+      orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+    });
+  }
+}

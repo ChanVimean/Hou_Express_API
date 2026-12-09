@@ -21,9 +21,9 @@ export async function seedFacebookPages(prisma: PrismaClient) {
 
   try {
     const page = await prisma.facebookPage.upsert({
-      where: { metaPageId },
-      update: { name, isActive: true },
-      create: { metaPageId, name, isActive: true },
+      where: { metaPageId, merchantId: null },
+      update: { name, connectionStatus: 'APPROVED', isActive: true },
+      create: { metaPageId, name, connectionStatus: 'APPROVED', isActive: true },
     });
 
     console.table([

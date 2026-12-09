@@ -5,12 +5,25 @@ import { FacebookPageCredentialService } from './facebook-page-credential.servic
 import { encryptPageToken } from './facebook-token-crypto.js';
 
 const key = randomBytes(32).toString('base64');
+const approvedCompanyPage = { isActive: true, connectionStatus: 'APPROVED', merchantId: null };
+
+function disconnectDatabase<T extends { facebookPage: object }>(prisma: T) {
+  return {
+    ...prisma,
+    $transaction: async (change: (tx: unknown) => unknown) => change({
+      ...prisma,
+      $queryRaw: (_sql: TemplateStringsArray, id: string) => id === 'page-row' ? [{ id }] : [],
+      user: { findFirst: async () => ({ id: 'staff-id', role: { name: 'STAFF' } }) },
+    }),
+  };
+}
 
 describe('FacebookPageCredentialService', () => {
+  afterEach(() => vi.unstubAllGlobals());
   it('uses the stored token for the requested page', async () => {
     const prisma = {
       facebookPage: {
-        findUnique: async () => ({ pageAccessTokenEncrypted: encryptPageToken('page-token', key), isActive: true }),
+        findUnique: async () => ({ ...approvedCompanyPage, pageAccessTokenEncrypted: encryptPageToken('page-token', key) }),
         count: async () => 1,
       },
     };
@@ -63,7 +76,7 @@ describe('FacebookPageCredentialService', () => {
           id: 'page-row',
           metaPageId: 'meta-1',
           name: 'Page',
-          isActive: true,
+          ...approvedCompanyPage,
           pageAccessTokenEncrypted: encryptPageToken('page-token', key),
         }),
         update: async (input: unknown) => {
@@ -76,9 +89,9 @@ describe('FacebookPageCredentialService', () => {
     const config = {
       get: (name: string) => (name === 'FACEBOOK_TOKEN_ENCRYPTION_KEY' ? key : 'v26.0'),
     };
-    const service = new FacebookPageCredentialService(prisma as never, config as never);
+    const service = new FacebookPageCredentialService(disconnectDatabase(prisma) as never, config as never);
 
-    await expect(service.disconnect('page-row')).resolves.toEqual({
+    await expect(service.disconnect('page-row', 'staff-id')).resolves.toEqual({
       id: 'page-row',
       metaPageId: 'meta-1',
       name: 'Page',
@@ -103,7 +116,7 @@ describe('FacebookPageCredentialService', () => {
           id: 'page-row',
           metaPageId: 'meta-1',
           name: 'Page',
-          isActive: true,
+          ...approvedCompanyPage,
           pageAccessTokenEncrypted: encryptPageToken('page-token', key),
         }),
         update,
@@ -114,9 +127,9 @@ describe('FacebookPageCredentialService', () => {
       json: async () => ({ error: { code: 190, message: 'Invalid token' } }),
     }));
     const config = { get: (name: string) => (name === 'FACEBOOK_TOKEN_ENCRYPTION_KEY' ? key : 'v26.0') };
-    const service = new FacebookPageCredentialService(prisma as never, config as never);
+    const service = new FacebookPageCredentialService(disconnectDatabase(prisma) as never, config as never);
 
-    await expect(service.disconnect('page-row')).rejects.toBeInstanceOf(BadGatewayException);
+    await expect(service.disconnect('page-row', 'staff-id')).rejects.toBeInstanceOf(BadGatewayException);
     expect(update).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
@@ -129,6 +142,7 @@ describe('FacebookPageCredentialService', () => {
               id: 'page-row',
               metaPageId: 'meta-1',
               name: 'Page',
+              ...approvedCompanyPage,
               isActive: false,
               pageAccessTokenEncrypted: null,
             }
@@ -137,11 +151,11 @@ describe('FacebookPageCredentialService', () => {
     };
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
-    const service = new FacebookPageCredentialService(prisma as never, { get: () => undefined } as never);
+    const service = new FacebookPageCredentialService(disconnectDatabase(prisma) as never, { get: () => undefined } as never);
 
-    await expect(service.disconnect('page-row')).resolves.toMatchObject({ isActive: false });
+    await expect(service.disconnect('page-row', 'staff-id')).resolves.toMatchObject({ isActive: false });
     expect(fetchMock).not.toHaveBeenCalled();
-    await expect(service.disconnect('missing')).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.disconnect('missing', 'staff-id')).rejects.toBeInstanceOf(NotFoundException);
     vi.unstubAllGlobals();
   });
 });

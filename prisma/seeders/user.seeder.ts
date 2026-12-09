@@ -14,6 +14,7 @@ export async function seedUsers(prisma: PrismaClient) {
       'SUPERVISOR',
       'MANAGER',
       'CEO',
+      'MERCHANT',
     ];
 
     const roleRecords = await Promise.all(
@@ -40,7 +41,7 @@ export async function seedUsers(prisma: PrismaClient) {
       },
     });
 
-    const inboxAgentRoles = ['ADMIN', 'STAFF', 'SUPERVISOR', 'MANAGER', 'EMPLOYEE'] as const;
+    const inboxAgentRoles = ['ADMIN', 'STAFF', 'SUPERVISOR', 'MANAGER', 'EMPLOYEE', 'CEO', 'MERCHANT'] as const;
     for (const roleName of inboxAgentRoles) {
       const roleId = roleMap[roleName];
       if (!roleId) continue;
@@ -93,6 +94,11 @@ export async function seedUsers(prisma: PrismaClient) {
         email: 'ceo@gmail.com',
         name: 'Test CEO',
         role: 'CEO',
+      },
+      {
+        email: 'merchant@example.com',
+        name: 'Test Merchant',
+        role: 'MERCHANT',
       },
     ];
 

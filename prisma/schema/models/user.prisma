@@ -12,6 +12,9 @@ model User {
   assignedConversations          Conversation[]       @relation("AssignedConversations")
   conversationSalesStatusChanges Conversation[]       @relation("ConversationSalesStatusChanges")
   refreshSessions                RefreshSession[]
+  merchantFacebookPages          FacebookPage[]       @relation("MerchantFacebookPages")
+  reviewedFacebookPages          FacebookPage[]       @relation("ReviewedFacebookPages")
+
   roleId                         String               @map("role_id") @db.Char(36)
   role                           Role                 @relation(fields: [roleId], references: [id], onDelete: Restrict, onUpdate: Cascade)
 

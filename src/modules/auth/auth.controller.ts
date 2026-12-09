@@ -56,7 +56,7 @@ export class AuthController {
   // This allows users to clear cookies even after access-token expiry.
   @Post('logout')
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    await this.authService.logout(req.cookies?.refresh_token);
+    await this.authService.logout(req.cookies?.refresh_token, req.cookies?.access_token);
     this.clearAuthCookies(res);
 
     return {
