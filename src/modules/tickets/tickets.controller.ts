@@ -1,25 +1,25 @@
 import {
+  Body,
   Controller,
   Get,
-  Post,
-  Body,
-  Query,
-  UseGuards,
-  Put,
   Param,
   ParseIntPipe,
+  Post,
+  Put,
+  Query,
+  UseGuards,
 } from '@nestjs/common';
-import { TicketsService } from './tickets.service.js';
-import { CreateTicketDto } from './dto/create-ticket.dto.js';
-import { GetTicketsQueryDto } from './dto/get-tickets-query.dto.js';
-import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
-import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
-import { RolesGuard } from '../../common/guards/role.guard.js';
-import { Roles } from '../../common/decorators/role.decorator.js';
 import { UserRoles } from '../../common/constants/role.constants.js';
-import { TicketActionDto } from './dto/ticket-action-dto.js';
-import { GetActionHistoryQueryDto } from './dto/get-action-history-query.dto.js';
+import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
+import { Roles } from '../../common/decorators/role.decorator.js';
+import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
+import { RolesGuard } from '../../common/guards/role.guard.js';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type.js';
+import { CreateTicketDto } from './dto/create-ticket.dto.js';
+import { GetActionHistoryQueryDto } from './dto/get-action-history-query.dto.js';
+import { GetTicketsQueryDto } from './dto/get-tickets-query.dto.js';
+import { TicketActionDto } from './dto/ticket-action-dto.js';
+import { TicketsService } from './tickets.service.js';
 
 @Controller('ticket')
 export class TicketsController {

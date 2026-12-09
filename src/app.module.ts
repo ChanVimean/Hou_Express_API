@@ -5,7 +5,6 @@ import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { StorageModule } from './common/assets/storage.module.js';
 import { PrismaModule } from './database/prisma.module.js';
-import { AccessControlModule } from './modules/access-control/access-control.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { ChatModule } from './modules/chat/chat.module.js';
 import { ConversationsModule } from './modules/conversations/conversations.module.js';
@@ -14,7 +13,9 @@ import { assertFacebookHumanAgentEnv } from './modules/facebook/facebook-human-a
 import { FacebookModule } from './modules/facebook/facebook.module.js';
 import { MembersModule } from './modules/members/members.module.js';
 import { MessagesModule } from './modules/messages/messages.module.js';
+import { OrganizationalChartModule } from './modules/organizational-chart/organizational-chart.module.js';
 import { ProductsModule } from './modules/products/products.module.js';
+import { RolesModule } from './modules/roles/roles.module.js';
 import { TicketCategoriesModule } from './modules/ticket-categories/ticket-categories.module.js';
 import { TicketsModule } from './modules/tickets/tickets.module.js';
 import { WebhooksModule } from './modules/webhooks/webhooks.module.js';
@@ -44,8 +45,9 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     MessagesModule,
     FacebookModule,
     MembersModule,
-    AccessControlModule,
     TicketCategoriesModule,
+    OrganizationalChartModule,
+    RolesModule,
   ],
   controllers: [AppController],
   providers: [AppService],
