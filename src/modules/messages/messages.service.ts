@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service.js';
 import { FacebookProfileService } from '../facebook/facebook-profile.service.js';
+import { canAccessPage, isPageChatEnabled, pageAccessSelect } from '../facebook/facebook-page-access.js';
 import { IncomingMessage } from './types/incoming-message.type.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { ChatGateway } from '../chat/chat.gateway.js';
@@ -45,6 +46,9 @@ export class MessagesService {
     agentId: string,
     options: { allowClosed?: boolean } = {},
   ) {
+    if (typeof agentId !== 'string' || !agentId.trim()) {
+      throw new ForbiddenException('Active agent account is required');
+    }
     const agent = await this.prisma.user.findUnique({
       where: { id: agentId },
       select: {
@@ -67,11 +71,8 @@ export class MessagesService {
       where: { id: conversationId },
       include: { page: true },
     });
-    if (!conversation) {
+    if (!conversation || !canAccessPage({ id: agent.id, role: agent.role.name }, conversation.page)) {
       throw new NotFoundException('Conversation not found');
-    }
-    if (!conversation.page.isActive) {
-      throw new ForbiddenException('Facebook Page is inactive');
     }
     if (!options.allowClosed && conversation.status === 'CLOSED') {
       throw new ConflictException('Cannot reply to a closed conversation');
@@ -175,7 +176,7 @@ export class MessagesService {
     }
 
     try {
-      this.chatGetway.emitNewMessage({
+      await this.chatGetway.emitNewMessage({
         pageId: conversation.pageId,
         conversationId: conversation.id,
         messageId: savedMessage.id,
@@ -206,8 +207,9 @@ export class MessagesService {
       : undefined;
     const operationId = operation?.uploadId;
     const signal = operation?.controller.signal;
+    let uploadMessaging: Awaited<ReturnType<MessagesService['manualMessaging']>>;
     try {
-      await this.manualMessaging(conversation.id, agent.id);
+      uploadMessaging = await this.manualMessaging(conversation.id, agent.id);
     } catch (error) {
       if (operationId) {
         this.uploadOperations.complete(operationId, signal?.aborted ? 'CANCELLED' : 'FAILED', {
@@ -256,6 +258,7 @@ export class MessagesService {
         }
         const uploaded = await this.facebookSend.uploadAttachment({
           pageMetaId: conversation.page.metaPageId,
+          messaging: uploadMessaging,
           buffer: facebookAudio?.buffer ?? image.buffer,
           mimeType: facebookAudio?.mimeType ?? image.mimeType,
           fileName: facebookAudio?.fileName ?? image.fileName,
@@ -344,7 +347,7 @@ export class MessagesService {
         throw error;
       }
       savedMessages.push(saved);
-      this.emitOutgoingMessage(conversation, saved.id);
+      await this.emitOutgoingMessage(conversation, saved.id);
     } else for (let index = 0; index < uploads.length; index++) {
       const upload = uploads[index];
       uploadDiagnostic(operationId, 'messages.send_loop.iteration', { index, total: uploads.length, aborted: signal?.aborted ?? false });
@@ -426,7 +429,7 @@ export class MessagesService {
         throw error;
       }
       savedMessages.push(saved);
-      this.emitOutgoingMessage(conversation, saved.id);
+      await this.emitOutgoingMessage(conversation, saved.id);
     }
 
     if (dto.text) {
@@ -455,7 +458,7 @@ export class MessagesService {
           preview,
         });
         savedMessages.push(caption);
-        this.emitOutgoingMessage(conversation, caption.id);
+        await this.emitOutgoingMessage(conversation, caption.id);
       } catch (error) {
         const uncertain = Boolean(confirmedCaptionId) || this.isUncertainDelivery(error) || error instanceof FacebookRequestAbortedError;
         if (operationId) this.uploadOperations.complete(operationId, uncertain ? 'UNCERTAIN' : 'PARTIAL_SUCCESS', {
@@ -542,12 +545,12 @@ export class MessagesService {
     }
   }
 
-  private emitOutgoingMessage(
+  private async emitOutgoingMessage(
     conversation: { id: string; pageId: string },
     messageId: string,
   ) {
     try {
-      this.chatGetway.emitNewMessage({
+      await this.chatGetway.emitNewMessage({
         pageId: conversation.pageId,
         conversationId: conversation.id,
         messageId,
@@ -573,6 +576,12 @@ export class MessagesService {
   }
 
   async saveIncomingMessage(data: IncomingMessage) {
+    if (data.attachments?.length) {
+      const page = await this.prisma.facebookPage.findUnique({
+        where: { metaPageId: data.metaPageId }, select: pageAccessSelect,
+      });
+      if (!page || !isPageChatEnabled(page)) return { status: 'IGNORED' as const };
+    }
     const persistedAttachments = await this.persistIncomingAttachments(data.attachments);
     // Retry limited database conflicts
     for (let attempt = 1; attempt <= 3; attempt++) {
@@ -588,12 +597,12 @@ export class MessagesService {
           }));
           try {
             await this.updateCustomerProfile(result.conversationId);
-            this.chatGetway.emitNewMessage({
+            await this.chatGetway.emitNewMessage({
               pageId: result.pageId,
               conversationId: result.conversationId,
               messageId: result.message.id,
             });
-            this.chatGetway.emitConversationUpdated({
+            await this.chatGetway.emitConversationUpdated({
               pageId: result.pageId,
               conversationId: result.conversationId,
               messageId: result.message.id,
@@ -697,7 +706,7 @@ export class MessagesService {
         },
       });
 
-      if (!page || !page.isActive) {
+      if (!page || !isPageChatEnabled(page)) {
         this.logger.warn(`Page not connected or inactive: ${data.metaPageId}`);
 
         return {

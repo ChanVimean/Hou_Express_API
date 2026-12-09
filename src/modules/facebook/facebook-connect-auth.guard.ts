@@ -17,18 +17,18 @@ export class FacebookConnectAuthGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
-    const response = context.switchToHttp().getResponse<Response>();
+    request.user = await this.authenticate(request, context.switchToHttp().getResponse<Response>());
+    return true;
+  }
+
+  async authenticate(request: Request, response: Response) {
     const accessUser = await this.readAccessUser(request.cookies?.access_token);
-    if (accessUser) {
-      request.user = accessUser;
-      return true;
-    }
+    if (accessUser) return accessUser;
     const refreshed = await this.auth.refresh(request.cookies?.refresh_token);
     this.setAuthCookies(response, refreshed.accessToken, refreshed.refreshToken);
     const user = await this.readAccessUser(refreshed.accessToken);
     if (!user) throw new UnauthorizedException('Active session is required');
-    request.user = user;
-    return true;
+    return user;
   }
 
   private async readAccessUser(token: string | undefined) {

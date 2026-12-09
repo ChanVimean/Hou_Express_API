@@ -1,24 +1,31 @@
-import { BadRequestException, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { PrismaService } from '../../database/prisma.service.js';
+import { isPageConnectRole, requirePageActor, type PageActor } from './facebook-page-access.js';
 import { FacebookPageCredentialService } from './facebook-page-credential.service.js';
 
 type GraphPage = { id?: string; name?: string; access_token?: string };
 type GraphPageList = { data?: GraphPage[]; paging?: { next?: string }; error?: { message?: string; code?: number } };
+
+export const OAUTH_STATE_TTL = 10 * 60 * 1000;
 
 @Injectable()
 export class FacebookOAuthService {
   constructor(
     private readonly config: ConfigService,
     private readonly credentials: FacebookPageCredentialService,
+    private readonly prisma: PrismaService,
   ) {}
 
-  authorizationUrl(userId: string) {
+  async authorizationUrl(userId: string) {
+    const actor = await requirePageActor(this.prisma, userId);
+    if (!isPageConnectRole(actor.role)) throw new ForbiddenException('Facebook Page connection is not authorized');
     const url = new URL(`https://www.facebook.com/${this.version()}/dialog/oauth`);
     url.searchParams.set('client_id', this.appId());
     url.searchParams.set('redirect_uri', this.redirectUri());
     url.searchParams.set('config_id', this.oauthConfigId());
-    url.searchParams.set('state', this.signState(userId));
+    url.searchParams.set('state', this.signState(actor));
     if (this.systemUserConfiguration()) {
       url.searchParams.set('response_type', 'code');
       url.searchParams.set('override_default_response_type', 'true');
@@ -26,8 +33,13 @@ export class FacebookOAuthService {
     return url.toString();
   }
 
-  async complete(code: string | undefined, state: string | undefined) {
-    this.readState(state);
+  async complete(code: string | undefined, state: string | undefined, userId: string) {
+    const connectingUser = this.readState(state);
+    if (userId !== connectingUser.id) throw new ForbiddenException('Facebook OAuth state belongs to a different user');
+    const actor = await requirePageActor(this.prisma, connectingUser.id);
+    if (actor.role !== connectingUser.role || !isPageConnectRole(actor.role)) {
+      throw new ForbiddenException('Facebook Page connection is no longer authorized');
+    }
     if (!code) throw new BadRequestException('Facebook did not return an authorization code');
     const shortLived = await this.exchangeCode(code);
     const userToken = await this.exchangeLongLived(shortLived);
@@ -39,16 +51,20 @@ export class FacebookOAuthService {
         failed += 1;
         continue;
       }
-      await this.credentials.saveConnectedPage({
-        metaPageId: page.id,
-        name: page.name,
-        accessToken: page.access_token,
-      });
-      const subscribed = await this.subscribePage(page.id, page.access_token);
-      if (subscribed) connected += 1;
-      else failed += 1;
+      try {
+        const saved = await this.credentials.saveConnectedPage({
+          metaPageId: page.id,
+          name: page.name,
+          accessToken: page.access_token,
+        }, actor);
+        if (saved) connected += 1;
+        else failed += 1;
+      } catch (error) {
+        if (!(error instanceof ConflictException)) throw error;
+        failed += 1;
+      }
     }
-    return { connected, failed };
+    return { connected, failed, userId: actor.id };
   }
 
   private async exchangeCode(code: string) {
@@ -58,7 +74,7 @@ export class FacebookOAuthService {
     url.searchParams.set('redirect_uri', this.redirectUri());
     url.searchParams.set('code', code);
     const body = await this.graphGet<{ access_token?: string }>(url);
-    if (!body.access_token) throw new ServiceUnavailableException('Facebook did not return a user token');
+    if (!body?.access_token) throw new ServiceUnavailableException('Facebook did not return a user token');
     return body.access_token;
   }
 
@@ -69,7 +85,7 @@ export class FacebookOAuthService {
     url.searchParams.set('client_secret', this.appSecret());
     url.searchParams.set('fb_exchange_token', shortLived);
     const body = await this.graphGet<{ access_token?: string }>(url);
-    return body.access_token ?? shortLived;
+    return body?.access_token ?? shortLived;
   }
 
   private async listPages(userToken: string) {
@@ -77,46 +93,40 @@ export class FacebookOAuthService {
     let next = `https://graph.facebook.com/${this.version()}/me/accounts?fields=id,name,access_token&limit=50`;
     const headers = { Authorization: `Bearer ${userToken}` };
     for (let page = 0; page < 10 && next; page += 1) {
-      const response = await fetch(next, { headers });
-      const body = await response.json() as GraphPageList;
-      if (!response.ok) throw new ServiceUnavailableException('Facebook Page list failed');
+      const url = new URL(next);
+      if (url.origin !== 'https://graph.facebook.com') throw new ServiceUnavailableException('Facebook Page list failed');
+      const body = await this.graphGet<GraphPageList>(url, 'Facebook Page list failed', headers);
       pages.push(...(body.data ?? []));
       next = body.paging?.next ?? '';
     }
     return pages;
   }
 
-  private async subscribePage(pageId: string, pageToken: string) {
-    const url = `https://graph.facebook.com/${this.version()}/${encodeURIComponent(pageId)}/subscribed_apps`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${pageToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ subscribed_fields: 'messages,messaging_postbacks' }),
-    });
-    return response.ok;
+  private async graphGet<T>(url: URL, message = 'Facebook token exchange failed', headers?: HeadersInit): Promise<T> {
+    try {
+      const response = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(5_000) });
+      if (!response.ok) throw new Error();
+      return await response.json() as T;
+    } catch {
+      throw new ServiceUnavailableException(message);
+    }
   }
 
-  private async graphGet<T extends { access_token?: string }>(url: URL): Promise<T> {
-    const response = await fetch(url);
-    const body = await response.json() as T;
-    if (!response.ok) throw new ServiceUnavailableException('Facebook token exchange failed');
-    return body;
-  }
-
-  private signState(userId: string) {
+  private signState(actor: PageActor) {
     const payload = Buffer.from(JSON.stringify({
-      userId,
-      exp: Date.now() + 10 * 60 * 1000,
+      userId: actor.id,
+      role: actor.role,
+      nonce: randomUUID(),
+      exp: Date.now() + OAUTH_STATE_TTL,
     })).toString('base64url');
     const signature = createHmac('sha256', this.appSecret()).update(payload).digest('base64url');
     return `${payload}.${signature}`;
   }
 
   private readState(state: string | undefined) {
-    if (!state || !state.includes('.')) throw new BadRequestException('Invalid Facebook OAuth state');
+    if (typeof state !== 'string' || !/^[\w-]+\.[\w-]+$/.test(state)) {
+      throw new BadRequestException('Invalid Facebook OAuth state');
+    }
     const [payload, signature] = state.split('.');
     const expected = createHmac('sha256', this.appSecret()).update(payload).digest('base64url');
     const left = Buffer.from(signature);
@@ -124,8 +134,19 @@ export class FacebookOAuthService {
     if (left.length !== right.length || !timingSafeEqual(left, right)) {
       throw new BadRequestException('Invalid Facebook OAuth state');
     }
-    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as { exp?: number };
-    if (!parsed.exp || parsed.exp < Date.now()) throw new BadRequestException('Facebook OAuth state expired');
+    let parsed: { userId?: string; role?: string; exp?: number } | null;
+    try {
+      parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    } catch {
+      throw new BadRequestException('Invalid Facebook OAuth state');
+    }
+    if (typeof parsed?.exp !== 'number' || !Number.isFinite(parsed.exp) || parsed.exp <= Date.now()) {
+      throw new BadRequestException('Facebook OAuth state expired');
+    }
+    if (typeof parsed.userId !== 'string' || !parsed.userId || !parsed.role || !isPageConnectRole(parsed.role)) {
+      throw new BadRequestException('Invalid Facebook OAuth state');
+    }
+    return { id: parsed.userId, role: parsed.role };
   }
 
   private systemUserConfiguration() {
