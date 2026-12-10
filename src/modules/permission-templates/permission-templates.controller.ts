@@ -22,7 +22,6 @@ export class PermissionTemplatesController {
   ) {}
 
   @Get('permissions')
-  @UseGuards(JwtAuthGuard)
   findAllPermissions(@Query('search') search?: string) {
     return this.permissionTemplatesService.findAllPermissions(search);
   }

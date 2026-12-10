@@ -133,7 +133,10 @@ export class PermissionTemplatesService {
         });
       }
 
-      return permissionIds;
+      return {
+        roleId,
+        permissionIds,
+      };
     });
   }
 }
