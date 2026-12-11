@@ -1,0 +1,11 @@
+model RoleSideBarMenu {
+  roleId String @map("role_id") @db.Char(36)
+  menuId String @map("menu_id") @db.Char(36)
+
+  role Role        @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  menu SideBarMenu @relation(fields: [menuId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, menuId])
+  @@index([menuId])
+  @@map("role_sidebar_menus")
+}

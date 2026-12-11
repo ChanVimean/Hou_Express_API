@@ -24,6 +24,7 @@ async function seeder() {
   // ! 2. Existing seeders must establish roles before template assignments.
   await seedUsers(prisma);
   await seedCeoPermissions(prisma);
+  seedCeoPermissions(prisma);
 
   await seedFacebookPages(prisma);
   await seedTicketCategories(prisma);

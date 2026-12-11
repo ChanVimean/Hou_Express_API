@@ -6,8 +6,9 @@ model Role {
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamp(0)
   updatedAt DateTime? @updatedAt @map("updated_at") @db.Timestamp(0)
 
-  users       User[]
-  permissions RolePermission[]
+  users        User[]
+  permissions  RolePermission[]
+  sidebarMenus RoleSideBarMenu[]
 
   @@map("roles")
 }

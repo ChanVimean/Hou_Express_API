@@ -13,6 +13,7 @@ import {
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { CreateRoleDto } from './dto/create-role.dto.js';
 import { UpdateRolePermissionsDto } from './dto/update-role-permissions.dto.js';
+import { UpdateRoleSidebarMenusDto } from './dto/update-role-sidebar-menus.dto.js';
 import { UpdateRoleDto } from './dto/update-role.dto.js';
 import { RolesService } from './roles.service.js';
 
@@ -65,5 +66,23 @@ export class RolesController {
   @Delete(':id')
   remove(@Param('id', new ParseUUIDPipe()) id: string) {
     return this.rolesService.remove(id);
+  }
+
+  @Get('sidebar-menus')
+  findAllSidebarMenus() {
+    return this.rolesService.findAllSidebarMenus();
+  }
+
+  @Get(':roleId/sidebar-menus')
+  findRoleSidebarMenus(@Param('roleId', new ParseUUIDPipe()) roleId: string) {
+    return this.rolesService.findRoleSidebarMenus(roleId);
+  }
+
+  @Put(':roleId/sidebar-menus')
+  updateRoleSidebarMenus(
+    @Param('roleId', new ParseUUIDPipe()) roleId: string,
+    @Body() dto: UpdateRoleSidebarMenusDto,
+  ) {
+    return this.rolesService.updateRoleSidebarMenus(roleId, dto);
   }
 }
