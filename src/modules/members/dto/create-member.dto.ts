@@ -1,5 +1,7 @@
 import {
   IsEmail,
+  IsIn,
+  IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -32,4 +34,8 @@ export class CreateMemberDto {
   @IsUUID()
   @IsNotEmpty()
   roleId: string;
+
+  @IsInt()
+  @IsIn([0, 1])
+  status: number;
 }

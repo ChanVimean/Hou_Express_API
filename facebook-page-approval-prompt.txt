@@ -1,0 +1,686 @@
+# Role correction — CEO is the platform owner
+
+This project already has a `CEO` role. Use `CEO` everywhere this task refers to the company owner.
+
+Important:
+
+- Do not create an `OWNER` role.
+- Do not add `OWNER` to role constants.
+- Do not add `OWNER` to the user seeder.
+- Replace every `OWNER` reference in this specification with `CEO`.
+- Add only the new `MERCHANT` role.
+- Preserve the existing `CEO` role and its existing permissions.
+- Ensure `CEO` has the existing `inbox.reply` permission.
+- The `CEO` reviews, approves, and rejects external merchant Page requests.
+- The `CEO` can access every approved merchant Page.
+- The `CEO` can connect and manage company-owned Facebook Pages.
+- The `CEO` may disconnect merchant-owned Pages.
+- Owner-review fields such as `reviewedById` store the reviewing CEO user ID.
+
+Implement and fully test the Facebook Page approval workflow described below.
+
+Work step by step. Inspect the existing implementation before changing code. After every major step, run the most relevant tests. Do not stop after only changing the Prisma schema or creating routes—the complete task must work across OAuth, approval, inbox authorization, messages, conversations, sockets, disconnect, migration, and tests.
+
+# Important business context
+
+This system is owned and operated by one company.
+
+It supports two types of Facebook Pages:
+
+## 1. Company-owned Facebook Pages
+
+These are Pages connected by the company for its own business.
+
+A company-owned Page has:
+
+```text
+merchantId = null
+```
+
+Requirements:
+- Preserve the existing company Facebook Page connection flow.
+- Do not require merchant approval for a company-owned Page.
+- Do not convert existing Pages into merchant Pages.
+- Do not unsubscribe existing company Pages.
+- Do not remove existing company staff access.
+- Preserve existing company inbox, conversation, message, metrics, and socket behavior.
+- The CEO must be able to connect and manage company-owned Pages.
+- Existing staff access to company-owned Pages must continue following the current permission system.
+2. External merchant Facebook Pages
+These are Pages connected by outside merchants who use the company’s platform.
+
+A merchant-owned Page has:
+merchantId = merchant user ID
+
+Requirements:
+- A merchant connects their Facebook Page.
+- The Page is saved as PENDING.
+- It remains inactive.
+- Do not subscribe it to Facebook webhooks yet.
+- The CEO must approve or reject it.
+- After approval, only the CEO and the merchant who owns the Page can access it.
+- Company staff cannot access external merchant Pages.
+Important safety rules
+Do not:
+- Rewrite the existing Facebook integration.
+- Delete or rename existing routes.
+- Break the existing company Page connection flow.
+- Remove existing staff access to company Pages.
+- Change unrelated modules or files.
+- Change existing response structures unless required.
+- Automatically assign existing Pages to merchants.
+- Allow one merchant to claim another merchant’s Page.
+- Subscribe merchant Pages before approval.
+- Duplicate authorization logic across multiple services.
+- Weaken existing permission checks.
+Make the smallest compatible changes and follow existing project patterns.
+Step 1: Inspect the existing system
+Before editing, inspect:
+- prisma/schema/models/facebook-page.prisma
+- The User Prisma model
+- Existing Prisma migrations
+- src/common/constants/role.constants.ts
+- prisma/seeders/user.seeder.ts
+- src/modules/facebook/facebook-oauth.service.ts
+- src/modules/facebook/facebook-page-credential.service.ts
+- Facebook OAuth controllers
+- src/modules/facebook-pages/facebook-pages.controller.ts
+- Facebook Page services
+- src/modules/messages/messages.service.ts
+- src/modules/conversations/conversations.service.ts
+- src/modules/chat/chat.gateway.ts
+- Existing guards, decorators, JWT payload, roles, and permissions
+- Existing Facebook webhook subscribe/unsubscribe helpers
+- Existing OAuth, credential, Page, conversation, message, and socket tests
+Confirm:
+- How the current authenticated user ID is represented.
+- Whether roles are strings, enums, relations, or permission records.
+- How the OAuth state is signed and verified.
+- How Page tokens are encrypted and cleared.
+- How subscribed_apps and unsubscribe are currently called.
+- How company staff currently receive Page access.
+- How sockets authenticate users.
+- How existing tests mock Prisma and Facebook API calls.
+Do not assume field names before inspecting the code.
+Step 2: Extend the Prisma schema
+Update:
+prisma/schema/models/facebook-page.prisma
+
+Add:
+enum PageConnectionStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+Add the following fields to the Facebook Page model using types and relation names compatible with the existing User model:
+connectionStatus PageConnectionStatus @default(PENDING)
+merchantId       // optional user ID
+reviewedById     // optional reviewer user ID
+reviewedAt       DateTime?
+reviewNote       String?
+
+Add indexes and relations where appropriate.
+
+Both merchantId and reviewedById should be nullable because:
+- Existing company Pages have no merchant.
+- A pending request has not been reviewed yet.
+Do not remove or replace isActive.
+
+isActive remains the final switch controlling whether chat is enabled.
+Step 3: Create a safe migration
+Create a Prisma migration that preserves all existing Page records.
+
+Migration behavior:
+- Existing Pages must have merchantId = null.
+- Existing active Pages become connectionStatus = APPROVED.
+- Existing inactive Pages remain inactive.
+- Do not delete existing tokens.
+- Do not unsubscribe existing Pages.
+- Do not convert existing company Pages into merchant Pages.
+- Do not require existing Pages to pass merchant approval.
+- Preserve all existing relationships.
+Be careful with the default PENDING value. Backfill existing active rows to APPROVED explicitly.
+
+If required, perform migration steps in this order:
+1. Add nullable columns.
+2. Add the enum/status column.
+3. Backfill existing records.
+4. Add indexes and foreign keys.
+Validate the migration against the database type used by the project.
+
+After this step, run:
+npx prisma format
+npx prisma validate
+npx prisma generate
+
+Use the project’s package-manager equivalent if it does not use npm.
+Step 4: Roles and permissions
+
+Use these roles:
+
+- `CEO`: the company/platform owner and merchant request reviewer.
+- `MERCHANT`: an external merchant using the company’s platform.
+- Existing company roles: `ADMIN`, `STAFF`, `SUPERVISOR`, `MANAGER`, and `EMPLOYEE`.
+
+Add only:
+
+```text
+MERCHANT
+```
+
+Do not create an `OWNER` role.
+
+Ensure both `CEO` and `MERCHANT` have the existing:
+
+```text
+inbox.reply
+```
+
+permission.
+
+Preserve all existing roles and unrelated permissions.
+Make the role and permission seeder idempotent.
+Update `src/common/constants/role.constants.ts` and `prisma/seeders/user.seeder.ts`.
+
+Step 5: Facebook connection access
+
+Allow the Facebook connection route for:
+
+- `CEO`
+- `MERCHANT`
+
+When `CEO` connects a Page:
+
+- Treat it as a company-owned Page.
+- Set `merchantId = null`.
+- Preserve the existing Facebook subscription flow through `subscribed_apps`.
+- Set `connectionStatus = APPROVED`.
+- Set `isActive = true` only after subscription succeeds.
+- Do not require approval.
+
+When `MERCHANT` connects a Page:
+
+- Set `merchantId = current merchant user ID`.
+- Set `connectionStatus = PENDING`.
+- Set `isActive = false`.
+- Store the encrypted Page token.
+- Do not subscribe to Facebook webhooks.
+- Wait for CEO approval.
+
+Preserve the existing callback redirect and response behavior for both roles.
+Existing company staff roles must not create an external merchant connection.
+
+Step 6: Fix OAuth state handling
+Inspect:
+src/modules/facebook/facebook-oauth.service.ts
+
+The current complete() method ignores the user stored in signed OAuth state.
+
+Update it to:
+1. Verify the signed state using the existing security mechanism.
+2. Extract and return the connecting user ID.
+3. Preserve the connecting user role or securely reload the user from the database.
+4. Do not trust an unsigned role from query parameters.
+5. Pass the verified user ID into the credential/Page save process.
+Protect against:
+- Missing state.
+- Invalid state signature.
+- Expired state.
+- Missing user ID.
+- User no longer existing.
+- User role changing during OAuth.
+- A merchant completing another user’s OAuth state.
+Do not expose Page tokens in logs or responses.
+Step 7: Save connected Pages safely
+Inspect and update:
+src/modules/facebook/facebook-page-credential.service.ts
+
+Do not replace its existing token-encryption implementation.
+
+Implement role-aware Page saving.
+Same merchant reconnecting a rejected Page
+Allow the same merchant to reconnect.
+
+Update the Page to:
+connectionStatus = PENDING
+isActive = false
+merchantId = current merchant ID
+reviewedById = null
+reviewedAt = null
+reviewNote = null
+
+Store the new encrypted token.
+Ownership conflicts
+Another merchant must not claim a Page that is:
+- PENDING for a different merchant.
+- APPROVED for a different merchant.
+Do not overwrite merchantId.
+
+Return the project’s normal conflict or forbidden exception.
+
+Handle concurrent connection attempts safely using a transaction, unique constraint, or existing upsert pattern.
+Company Page conflict
+Do not silently convert a company-owned Page into a merchant Page.
+
+If a merchant tries to connect a Page already registered as a company-owned Page, deny the operation unless the project already defines a safe ownership-transfer workflow. Ownership transfer is outside this task.
+Step 8: Add CEO review routes
+Protect the routes with the existing JWT and roles guards:
+
+```typescript
+@UseGuards(JwtAuthGuard, RolesGuard)
+@Roles(UserRoles.CEO)
+```
+
+Follow the existing controller, DTO, validation, Swagger, response, and exception conventions.
+
+Provide routes equivalent to:
+GET   /facebook-pages/connection-requests
+PATCH /facebook-pages/connection-requests/:pageId/approve
+PATCH /facebook-pages/connection-requests/:pageId/reject
+
+Use different route names only if required by existing conventions.
+
+The CEO request list should support the statuses needed by the UI, at least:
+PENDING
+APPROVED
+REJECTED
+
+It may support status filtering if that matches existing patterns.
+
+Never expose the decrypted Page token.
+Step 9: Implement approval correctly
+Approval must happen in this order:
+1. Load the Page request.
+2. Confirm it is merchant-owned.
+3. Confirm it is PENDING.
+4. Confirm isActive = false.
+5. Confirm an encrypted Page token exists.
+6. Decrypt the token using the existing helper.
+7. Call Facebook subscribed_apps.
+8. Confirm the subscription succeeds.
+9. Update the database:
+   - connectionStatus = APPROVED
+   - isActive = true
+   - reviewedById = current CEO user ID
+   - reviewedAt = now
+   - reviewNote = validated optional note
+Critical rule:
+Do not update the Page to APPROVED before Facebook subscription succeeds.
+
+If Facebook subscription fails:
+- Leave the Page PENDING.
+- Leave isActive = false.
+- Preserve the token so the CEO can retry.
+- Do not set review fields as if approval succeeded.
+- Return the project’s normal Facebook integration error.
+Make repeated approval requests safe:
+- Do not create duplicate subscriptions.
+- Do not silently approve a rejected Page.
+- Use a clear conflict response for invalid transitions.
+Step 10: Implement rejection correctly
+Rejection must:
+1. Load the merchant-owned Page.
+2. Confirm it is in a rejectable state.
+3. Check whether a Facebook subscription exists using the existing integration.
+4. Unsubscribe only when necessary.
+5. Clear the encrypted Page token.
+6. Update:
+   - connectionStatus = REJECTED
+   - isActive = false
+   - reviewedById = current CEO user ID
+   - reviewedAt = now
+   - reviewNote = validated optional reason
+A rejected Page must never retain a usable access token.
+
+Do not unsubscribe company-owned Pages through the merchant rejection endpoint.
+
+Make invalid/repeated state transitions return the project’s normal conflict error.
+Step 11: Add merchant request-list route
+Add an authenticated merchant route equivalent to:
+GET /facebook-pages/my-connection-requests
+
+It must:
+- Return only Pages where merchantId = currentUser.id.
+- Include PENDING, APPROVED, and REJECTED.
+- Allow the UI to display waiting, approved, or rejected status.
+- Never include another merchant’s Pages.
+- Never include company-owned Pages.
+- Never expose encrypted or decrypted Page tokens.
+Pending and rejected Pages belong in this request list, not in the inbox Page list.
+Step 12: Create one shared Page authorization service
+Create or extend one shared policy/service/helper.
+
+Do not duplicate authorization checks inside every controller and service.
+
+It should distinguish company Pages from merchant Pages.
+Company-owned Page rule
+When:
+merchantId == null
+
+then:
+- Preserve existing company Page permission behavior.
+- CEO may access the Page.
+- Existing company staff keep their current access.
+- MERCHANT must not gain access merely because the Page is active.
+- Do not replace existing company permissions with merchant ownership logic.
+Merchant-owned Page rule
+When:
+merchantId != null
+
+allow chat access only when:
+connectionStatus == APPROVED
+AND isActive == true
+AND (
+    user.role == CEO
+    OR (
+        user.role == MERCHANT
+        AND page.merchantId == user.id
+    )
+)
+
+Therefore:
+- CEO can access every approved active merchant Page.
+- Merchant can access only their own approved active Page.
+- Merchant cannot access another merchant’s Page.
+- Merchant cannot access a company Page.
+- Company staff cannot access merchant Pages.
+- Pending Pages fail closed.
+- Rejected Pages fail closed.
+- Inactive Pages fail closed.
+- Missing ownership/status information fails closed.
+Provide shared methods suitable for:
+- Checking a loaded Page.
+- Loading and requiring an authorized Page.
+- Building Prisma filters for Page lists.
+- Checking disconnect authorization if needed.
+Use consistent ForbiddenException, NotFoundException, or project-specific exceptions without leaking whether an unauthorized Page exists.
+Step 13: Protect Facebook Page endpoints
+Update:
+src/modules/facebook-pages/facebook-pages.controller.ts
+
+Protect:
+- GET /facebook-pages
+- Page conversation lists
+- Page metrics
+- Page details
+- Any endpoint exposing Page inbox information
+GET /facebook-pages must require authentication.
+
+Its results must be filtered as follows:
+- CEO: approved active company and merchant Pages allowed by the shared Page policy.
+- MERCHANT: only their own approved active merchant Pages.
+- Existing staff: only company Pages they could already access.
+- Pending merchant Pages: excluded.
+- Rejected merchant Pages: excluded.
+- Inactive merchant Pages: excluded.
+Do not fetch every Page and filter sensitive records only after returning data. Apply database filtering where practical and enforce the shared check again for single-resource access.
+Step 14: Protect messages
+Update:
+src/modules/messages/messages.service.ts
+
+Update getAuthorizedConversation so every outgoing operation verifies Page access.
+
+This must cover:
+- Text messages.
+- Attachments.
+- Image/file/media uploads.
+- Replies.
+- Any other message-send path.
+Keep the existing inbox.reply permission check.
+
+Correct authorization requires both:
+existing inbox.reply permission
+AND
+shared Page authorization
+
+A caller must not bypass Page authorization by providing a conversation ID instead of a Page ID.
+
+Keep the existing incoming-message protection in:
+saveMessageTransaction
+
+where inactive Pages stop incoming messages.
+
+Pending and rejected merchant Pages must not accept chat.
+Step 15: Protect conversations
+Update:
+src/modules/conversations/conversations.service.ts
+
+Apply the shared authorization through requireActivePage and all its callers.
+
+Protect:
+- Conversation list.
+- Conversation details.
+- Updates.
+- Assignments if they expose merchant data.
+- Search.
+- Metrics/counts.
+- Any conversation operation associated with a Facebook Page.
+Ensure a merchant cannot access another merchant’s conversation by guessing its ID.
+
+Preserve company Page behavior.
+Step 16: Protect sockets
+Update:
+src/modules/chat/chat.gateway.ts
+
+For page:join:
+- Authenticate the socket using the existing mechanism.
+- Load the Page.
+- Apply shared Page authorization.
+- Reject unauthorized room joins.
+- Do not join the room before authorization succeeds.
+For event delivery:
+- A merchant must never receive events for another merchant’s Page.
+- Company staff must never receive merchant Page events.
+- A merchant must not receive company Page events.
+- Pending, rejected, disconnected, or inactive merchant Pages must not emit usable chat events.
+Do not rely only on old room membership because access may change after:
+- Disconnect.
+- Rejection.
+- Page deactivation.
+- Ownership/status changes.
+Use the most compatible approach for the existing gateway, such as:
+- Rechecking authorization before user-targeted delivery.
+- Removing sockets from the Page room when status changes.
+- Maintaining authorized user-specific rooms.
+- Combining these methods.
+Preserve existing socket event names and payload structures.
+Step 17: Update disconnect authorization
+Keep the existing route:
+PATCH /facebook-pages/:pageId/disconnect
+
+Do not rename or remove it.
+
+For merchant-owned Pages, allow disconnect only when:
+user.role == CEO
+OR (
+    user.role == MERCHANT
+    AND page.merchantId == user.id
+)
+
+Company staff must not disconnect merchant Pages.
+
+For company-owned Pages:
+- Preserve existing disconnect authorization.
+- Do not accidentally remove current company management behavior.
+Preserve existing unsubscribe and credential cleanup behavior.
+
+Ensure a disconnected merchant Page cannot remain active or usable.
+Step 18: Enforce state invariants
+Service logic must maintain:
+PENDING  => isActive = false
+REJECTED => isActive = false and token is cleared
+isActive = true => connectionStatus = APPROVED
+
+Additional rules:
+- Merchant approval occurs only after successful Facebook subscription.
+- Merchant rejection must not leave a usable token.
+- Pending merchant Pages cannot send messages.
+- Pending merchant Pages cannot receive application chat messages.
+- Rejected merchant Pages cannot be used for chat.
+- Company-owned Pages preserve existing behavior.
+- Unknown or invalid state combinations fail closed.
+Add database constraints only if supported by the existing database and migration conventions.
+Step 19: Update and add tests
+Update existing tests instead of deleting or weakening them.
+
+Test at least the following.
+Migration and Prisma tests
+1. Existing active Page becomes APPROVED.
+2. Existing Page gets merchantId = null.
+3. Existing inactive Page remains inactive.
+4. Existing data is not deleted.
+OAuth tests
+5. Signed OAuth state returns the connecting user ID.
+6. Invalid state is rejected.
+7. Missing user is rejected.
+8. CEO connection preserves the company Page flow.
+9. CEO connection stores merchantId = null.
+10. CEO connection subscribes through the existing process.
+11. MERCHANT connection saves merchantId.
+12. MERCHANT connection saves PENDING.
+13. MERCHANT connection saves isActive = false.
+14. MERCHANT connection does not call subscribed_apps.
+15. Tokens are never returned or logged.
+Credential and ownership tests
+16. The same merchant can reconnect a rejected Page.
+17. Reconnect changes REJECTED to PENDING.
+18. Reconnect clears old review fields.
+19. Another merchant cannot claim a pending Page.
+20. Another merchant cannot claim an approved Page.
+21. A merchant cannot claim a company-owned Page.
+22. Concurrent claims cannot overwrite ownership.
+Approval tests
+23. Only CEO can approve.
+24. Approval requires a pending merchant Page.
+25. Approval calls Facebook subscription before the database activation.
+26. Successful subscription sets APPROVED.
+27. Successful subscription sets isActive = true.
+28. Successful approval stores reviewer information.
+29. Subscription failure leaves the Page PENDING.
+30. Subscription failure leaves isActive = false.
+31. Subscription failure preserves the encrypted token for retry.
+32. Repeated approval does not create an invalid state.
+Rejection tests
+33. Only CEO can reject.
+34. Rejection sets REJECTED.
+35. Rejection sets isActive = false.
+36. Rejection clears the encrypted token.
+37. Rejection stores reviewer information and note.
+38. It unsubscribes only if necessary.
+39. Merchant rejection cannot affect a company-owned Page.
+Page-list tests
+40. CEO sees approved active merchant Pages.
+41. CEO sees company Pages according to existing behavior.
+42. MERCHANT sees only their own approved active Pages.
+43. MERCHANT cannot see another merchant’s Page.
+44. MERCHANT cannot see company-owned Pages.
+45. Existing staff still see allowed company-owned Pages.
+46. Existing staff cannot see merchant-owned Pages.
+47. Pending merchant Pages are excluded from inbox Pages.
+48. Rejected merchant Pages are excluded from inbox Pages.
+49. Merchant request list includes their pending and rejected requests.
+50. Merchant request list does not leak other merchants’ records.
+Conversation and message tests
+51. Pending merchant Page cannot list conversations.
+52. Pending merchant Page cannot send text.
+53. Pending merchant Page cannot upload/send media.
+54. Rejected merchant Page cannot use chat.
+55. Merchant can use their own approved active Page.
+56. Merchant cannot access another merchant’s conversation.
+57. CEO can use every approved active merchant Page.
+58. Staff cannot access merchant conversations.
+59. Existing company Page conversation behavior still works.
+60. inbox.reply is still required.
+Socket tests
+61. Merchant can join their own approved Page room.
+62. Merchant cannot join another merchant’s Page room.
+63. Merchant cannot join a pending Page room.
+64. Merchant cannot join a rejected Page room.
+65. Staff cannot join a merchant Page room.
+66. CEO can join approved merchant Page rooms.
+67. Unauthorized users do not receive Page events.
+68. A disconnected/deactivated Page stops delivering events.
+69. Existing company Page socket behavior still works.
+Disconnect tests
+70. Owning merchant can disconnect their Page.
+71. Another merchant cannot disconnect it.
+72. CEO can disconnect a merchant Page.
+73. Staff cannot disconnect a merchant Page.
+74. Existing company Page disconnect behavior remains unchanged.
+Additional role regression checks
+
+- CEO can list merchant connection requests.
+- CEO can approve a pending merchant Page.
+- CEO can reject a pending merchant Page.
+- CEO can access every approved active merchant Page.
+- CEO can disconnect a merchant Page.
+- MERCHANT can access only their own approved active Pages.
+- Existing staff roles cannot access merchant Pages.
+- The seeder preserves the existing CEO role and every existing CEO permission when run twice.
+- Application code and tests use only the existing CEO role for platform ownership.
+
+Step 20: Run verification
+Determine the project package manager from its lockfile.
+
+Run the appropriate versions of:
+npx prisma format
+npx prisma validate
+npx prisma generate
+npm run typecheck
+npm run lint
+npm test
+
+Also run focused tests while developing, for example:
+npm test -- facebook-oauth
+npm test -- facebook-page-credential
+npm test -- facebook-pages
+npm test -- conversations
+npm test -- messages
+npm test -- chat.gateway
+
+Use actual test script names from package.json.
+
+If the full test suite contains unrelated pre-existing failures:
+- Do not modify unrelated code just to hide them.
+- Clearly separate pre-existing failures from failures caused by this task.
+- Ensure all tests related to this task pass.
+Step 21: Review the final diff
+Before completing:
+1. Run git status --short.
+2. Run git diff --check.
+3. Review the full diff.
+4. Confirm no unrelated files were changed.
+5. Confirm no token or secret appears in code, fixtures, logs, or snapshots.
+6. Confirm no existing test was disabled.
+7. Confirm company-owned Page behavior remains supported.
+8. Confirm merchant Page access fails closed.
+Required final report
+When the task is complete, report:
+Implementation
+- Files changed.
+- Prisma fields and relations added.
+- Migration behavior.
+- Roles and permissions added.
+- Routes added or updated.
+- OAuth changes.
+- Approval and rejection behavior.
+- Shared authorization behavior.
+- Socket enforcement.
+- Disconnect enforcement.
+Compatibility
+Explicitly confirm:
+- Existing company Pages remain company-owned.
+- Existing records keep merchantId = null.
+- Existing company staff access was preserved.
+- Existing company webhook subscriptions were not removed.
+- Merchant approval applies only to external merchant Pages.
+Tests
+Report:
+- Tests added or updated.
+- Focused test results.
+- Type-check result.
+- Lint result.
+- Full test-suite result.
+- Any pre-existing unrelated failures.
+Do not declare the task complete if relevant tests are failing.

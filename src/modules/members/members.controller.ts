@@ -17,7 +17,7 @@ import { CreateMemberDto } from './dto/create-member.dto.js';
 import { FindMembersDto } from './dto/fine-members.dto.js';
 import { UpdateMemberDto } from './dto/update-member.dto.js';
 import { MembersService } from './members.service.js';
-
+import { UpdateMemberStatusDto } from './dto/update-member-status.dto.js';
 @Controller('members')
 export class MembersController {
   constructor(private readonly membersService: MembersService) {}
@@ -54,6 +54,11 @@ export class MembersController {
   @Patch(':id')
   update(@Param('id') id: string, @Body() updateMemberDto: UpdateMemberDto) {
     return this.membersService.update(+id, updateMemberDto);
+  }
+
+  @Patch(':id/status')
+  updateStatus(@Param('id') id: string, @Body() dto: UpdateMemberStatusDto) {
+    return this.membersService.updateStatus(id, dto);
   }
 
   @Delete(':id')
