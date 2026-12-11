@@ -1,10 +1,15 @@
+
 import {
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+
 import * as bcrypt from 'bcrypt';
+
 import { PrismaService } from '../../database/prisma.service.js';
+import { Prisma } from '../../generated/prisma/client.js';
+
 import { CreateMemberDto } from './dto/create-member.dto.js';
 import { FindMembersDto } from './dto/fine-members.dto.js';
 import { UpdateMemberDto } from './dto/update-member.dto.js';
@@ -14,10 +19,11 @@ import { UpdateMemberStatusDto } from './dto/update-member-status.dto.js';
 export class MembersService {
   constructor(private readonly prisma: PrismaService) {}
 
+  // ===================== CREATE MEMBER =====================
+
   async create(dto: CreateMemberDto) {
     const email = dto.email.trim().toLowerCase();
 
-    // Check existing email
     const existingUser = await this.prisma.user.findUnique({
       where: { email },
     });
@@ -26,21 +32,16 @@ export class MembersService {
       throw new ConflictException('Email already exists');
     }
 
-    // Validate role
     const role = await this.prisma.role.findUnique({
-      where: {
-        id: dto.roleId,
-      },
+      where: { id: dto.roleId },
     });
 
     if (!role) {
       throw new NotFoundException('Role not found');
     }
 
-    // Hash password
     const hashedPassword = await bcrypt.hash(dto.password, 12);
 
-    // Create member
     const member = await this.prisma.user.create({
       data: {
         name: dto.name.trim(),
@@ -56,12 +57,15 @@ export class MembersService {
         email: true,
         phone: true,
         status: true,
+        roleId: true,
         role: {
           select: {
             id: true,
             name: true,
           },
         },
+        createdAt: true,
+        updatedAt: true,
       },
     });
 
@@ -72,18 +76,16 @@ export class MembersService {
     };
   }
 
+  // ===================== FIND ALL MEMBERS =====================
+
   async findAll(query: FindMembersDto) {
     const page = query.page ?? 1;
     const limit = query.limit ?? 10;
     const skip = (page - 1) * limit;
 
-    const where: any = {
-      // Members module is for internal team accounts.
-      // Add your customer exclusion rule here if your schema
-      // distinguishes customer accounts.
-    };
+    const where: Prisma.UserWhereInput = {};
 
-    // Global search across name, email, phone, and role name
+    // Global search.
     if (query.search?.trim()) {
       const search = query.search.trim();
 
@@ -113,30 +115,36 @@ export class MembersService {
       ];
     }
 
-    // Individual filters
-    if (query.name?.trim())
+    // Individual filters.
+    if (query.name?.trim()) {
       where.name = {
         contains: query.name.trim(),
       };
+    }
 
-    if (query.email?.trim())
+    if (query.email?.trim()) {
       where.email = {
         contains: query.email.trim(),
       };
+    }
 
-    if (query.phone?.trim())
+    if (query.phone?.trim()) {
       where.phone = {
         contains: query.phone.trim(),
       };
+    }
 
-    if (query.role?.trim())
+    if (query.role?.trim()) {
       where.role = {
         name: {
           contains: query.role.trim(),
         },
       };
+    }
 
-    if (query.status !== undefined) where.status = query.status;
+    if (query.status !== undefined) {
+      where.status = query.status;
+    }
 
     const [members, total] = await this.prisma.$transaction([
       this.prisma.user.findMany({
@@ -182,6 +190,138 @@ export class MembersService {
     };
   }
 
+  // ===================== FIND ONE MEMBER =====================
+
+  async findOne(id: string) {
+    const member = await this.prisma.user.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        profile: true,
+        status: true,
+        roleId: true,
+        role: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+        createdAt: true,
+        updatedAt: true,
+      },
+    });
+
+    if (!member) {
+      throw new NotFoundException('Member not found');
+    }
+
+    return {
+      success: true,
+      data: member,
+    };
+  }
+
+  // ===================== UPDATE MEMBER =====================
+
+  async update(id: string, dto: UpdateMemberDto) {
+    const existingMember = await this.prisma.user.findUnique({
+      where: { id },
+    });
+
+    if (!existingMember) {
+      throw new NotFoundException('Member not found');
+    }
+
+    // Check duplicate email.
+    if (dto.email !== undefined) {
+      const email = dto.email.trim().toLowerCase();
+
+      const duplicateEmail = await this.prisma.user.findUnique({
+        where: { email },
+      });
+
+      if (duplicateEmail && duplicateEmail.id !== id) {
+        throw new ConflictException('Email already exists');
+      }
+    }
+
+    // Validate new role.
+    if (dto.roleId !== undefined) {
+      const role = await this.prisma.role.findUnique({
+        where: { id: dto.roleId },
+      });
+
+      if (!role) {
+        throw new NotFoundException('Role not found');
+      }
+    }
+
+    // Prepare update data.
+    const updateData: Prisma.UserUncheckedUpdateInput = {};
+
+    if (dto.name !== undefined) {
+      updateData.name = dto.name.trim();
+    }
+
+    if (dto.email !== undefined) {
+      updateData.email = dto.email.trim().toLowerCase();
+    }
+
+    if (dto.phone !== undefined) {
+      updateData.phone = dto.phone;
+    }
+
+    if (dto.roleId !== undefined) {
+      updateData.roleId = dto.roleId;
+    }
+
+    if (dto.status !== undefined) {
+      updateData.status = dto.status;
+    }
+
+    // Only hash password when a new password is provided.
+    if (dto.password) {
+      updateData.hashPassword = await bcrypt.hash(dto.password, 12);
+    }
+
+    try {
+      const updatedMember = await this.prisma.user.update({
+        where: { id },
+        data: updateData,
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          phone: true,
+          profile: true,
+          status: true,
+          roleId: true,
+          role: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+          createdAt: true,
+          updatedAt: true,
+        },
+      });
+
+      return {
+        success: true,
+        message: 'Member updated successfully',
+        data: updatedMember,
+      };
+    } catch (error) {
+      this.handlePrismaError(error);
+    }
+  }
+
+  // ===================== UPDATE MEMBER STATUS =====================
+
   async updateStatus(id: string, dto: UpdateMemberStatusDto) {
     const member = await this.prisma.user.findUnique({
       where: { id },
@@ -221,15 +361,47 @@ export class MembersService {
     };
   }
 
-  findOne(id: number) {
-    return `This action returns a #${id} member`;
+  // ===================== DELETE MEMBER =====================
+
+  async remove(id: string) {
+    try {
+      const member = await this.prisma.user.delete({
+        where: { id },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+        },
+      });
+
+      return {
+        success: true,
+        message: 'Member deleted successfully',
+        data: member,
+      };
+    } catch (error) {
+      this.handlePrismaError(error);
+    }
   }
 
-  update(id: number, updateMemberDto: UpdateMemberDto) {
-    return `This action updates a #${id} member`;
-  }
+  // ===================== ERROR HANDLING =====================
 
-  remove(id: number) {
-    return `This action removes a #${id} member`;
+  private handlePrismaError(error: unknown): never {
+    if (error instanceof Prisma.PrismaClientKnownRequestError) {
+      switch (error.code) {
+        case 'P2002':
+          throw new ConflictException('Email already exists');
+
+        case 'P2003':
+          throw new ConflictException(
+            'Cannot delete this member because related records still exist',
+          );
+
+        case 'P2025':
+          throw new NotFoundException('Member not found');
+      }
+    }
+
+    throw error;
   }
 }

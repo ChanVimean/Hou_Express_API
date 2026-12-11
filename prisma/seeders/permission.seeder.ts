@@ -1,7 +1,7 @@
 import { PrismaClient } from '../../src/generated/prisma/client.js';
 
 const permissions = [
-  // ─── Members ──────────────────────────────────────────────────────────────
+  // Members
   {
     name: 'View Members',
     slug: 'member.view',
@@ -24,12 +24,12 @@ const permissions = [
       'Allow user to Activate user account & Deactivate active account.',
   },
   {
-    name: 'remove Member',
+    name: 'Remove Member',
     slug: 'member.delete',
     description: 'Remove current account from system',
   },
 
-  // ─── Inbox ────────────────────────────────────────────────────────────────
+  // Inbox
   {
     name: 'View Inbox',
     slug: 'inbox.view',
@@ -41,7 +41,7 @@ const permissions = [
     description: 'Reply to inbox conversations.',
   },
 
-  // ─── Tickets ──────────────────────────────────────────────────────────────
+  // Tickets
   {
     name: 'View Tickets',
     slug: 'ticket.view',
@@ -68,7 +68,7 @@ const permissions = [
     description: 'Allow user to mark Ticket as Pending',
   },
 
-  // ─── Ticket Categories ────────────────────────────────────────────────────
+  // Ticket Categories
   {
     name: 'Add Ticket Category',
     slug: 'ticket.category.create',
@@ -80,7 +80,7 @@ const permissions = [
     description: 'Able to update existing ticket category',
   },
   {
-    name: 'Remove Ticket Category ',
+    name: 'Remove Ticket Category',
     slug: 'ticket.category.delete',
     description: 'Able to remove existing ticket category from system',
   },
@@ -103,7 +103,6 @@ export async function seedPermissions(prisma: PrismaClient) {
       });
     }
 
-    // Fetch all permissions from database
     const seededPermissions = await prisma.permission.findMany({
       orderBy: {
         name: 'asc',
