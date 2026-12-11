@@ -83,16 +83,26 @@ describe('ConversationsService inbox tracking', () => {
     }));
   });
 
-  it('does not treat opened-only receipts as Seen when counting unseen messages', async () => {
+  it('reopens an older customer message using the same receipt without marking it Seen', async () => {
     const { service, prisma, gateway } = createService();
-    prisma.message.findFirst
-      .mockResolvedValueOnce({ id: 'message-1', attachments: null, conversation: { pageId: 'page-1' } })
-      .mockResolvedValueOnce({ id: 'message-1' });
+    prisma.message.findFirst.mockImplementation(async ({ where }) =>
+      where.id === 'message-1'
+        ? { id: 'message-1', attachments: null, conversation: { pageId: 'page-1' } }
+        : { id: 'message-newer' },
+    );
     prisma.messageSeenReceipt.upsert.mockResolvedValue({
       messageId: 'message-1', agentId: 'agent-1', openedAt: new Date(), mediaPlayedAt: null, seenAt: null,
     });
     await service.opened('conversation-1', 'message-1', 'agent-1');
-    expect(prisma.messageSeenReceipt.upsert).toHaveBeenCalled();
+    await service.opened('conversation-1', 'message-1', 'agent-1');
+    expect(prisma.messageSeenReceipt.upsert).toHaveBeenCalledTimes(2);
+    for (const [query] of prisma.messageSeenReceipt.upsert.mock.calls) {
+      expect(query).toMatchObject({
+        where: { messageId_agentId: { messageId: 'message-1', agentId: 'agent-1' } },
+        update: {},
+      });
+      expect(query.update).toEqual({});
+    }
     expect(prisma.message.updateMany).not.toHaveBeenCalled();
     expect(gateway.emitConversationUpdated).toHaveBeenCalledWith(expect.objectContaining({ reason: 'COMMUNICATION' }));
   });
@@ -233,7 +243,7 @@ describe('ConversationsService inbox tracking', () => {
     });
   });
 
-  it('skips the 5-second timer after playable media has been played', async () => {
+  it('skips the visibility delay after playable media has been played', async () => {
     const { service, prisma } = createService();
     prisma.message.findFirst.mockResolvedValue({
       id: 'message-1', sentAt: new Date(), attachments: [{ type: 'audio' }], conversation: { pageId: 'page-1' },
@@ -260,6 +270,38 @@ describe('ConversationsService inbox tracking', () => {
     await expect(service.seen('conversation-1', 'message-1', 'agent-1')).rejects.toBeInstanceOf(BadRequestException);
     expect(prisma.messageSeenReceipt.updateMany).not.toHaveBeenCalled();
     expect(prisma.messageSeenReceipt.createMany).not.toHaveBeenCalled();
+  });
+
+  it('rejects Seen at 2499ms and accepts it at 2500ms', async () => {
+    const { service, prisma, gateway } = createService();
+    const openedAt = new Date('2026-12-02T01:00:00.000Z');
+    const receipt = { messageId: 'message-1', agentId: 'agent-1', openedAt, mediaPlayedAt: null, seenAt: null };
+    prisma.message.findFirst.mockResolvedValue({
+      id: 'message-1', sentAt: openedAt, attachments: null, conversation: { pageId: 'page-1' },
+    });
+    prisma.message.findMany.mockResolvedValue([
+      { id: 'message-1', attachments: null, seenReceipts: [receipt] },
+    ]);
+    prisma.messageSeenReceipt.findUnique.mockResolvedValue(receipt);
+    const allowedAt = new Date(openedAt.getTime() + 2_500);
+    prisma.messageSeenReceipt.findUniqueOrThrow.mockResolvedValue({ ...receipt, seenAt: allowedAt });
+    vi.useFakeTimers({ toFake: ['Date'] });
+
+    try {
+      vi.setSystemTime(allowedAt.getTime() - 1);
+      await expect(service.seen('conversation-1', 'message-1', 'agent-1')).rejects.toThrow(
+        'Message must remain open for at least 2.5 seconds',
+      );
+      expect(prisma.messageSeenReceipt.updateMany).not.toHaveBeenCalled();
+      expect(gateway.emitConversationUpdated).not.toHaveBeenCalled();
+
+      vi.setSystemTime(allowedAt);
+      await expect(service.seen('conversation-1', 'message-1', 'agent-1')).resolves.toMatchObject({ seenAt: allowedAt });
+      expect(prisma.messageSeenReceipt.updateMany).toHaveBeenCalledTimes(1);
+      expect(gateway.emitConversationUpdated).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('stores the first valid Seen time without overwriting another agent', async () => {

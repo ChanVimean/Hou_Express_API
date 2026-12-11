@@ -1,15 +1,75 @@
-import { Injectable } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../../database/prisma.service.js';
 import { CreateMemberDto } from './dto/create-member.dto.js';
 import { FindMembersDto } from './dto/fine-members.dto.js';
 import { UpdateMemberDto } from './dto/update-member.dto.js';
+import { UpdateMemberStatusDto } from './dto/update-member-status.dto.js';
 
 @Injectable()
 export class MembersService {
   constructor(private readonly prisma: PrismaService) {}
 
-  create(createMemberDto: CreateMemberDto) {
-    return 'This action adds a new member';
+  async create(dto: CreateMemberDto) {
+    const email = dto.email.trim().toLowerCase();
+
+    // Check existing email
+    const existingUser = await this.prisma.user.findUnique({
+      where: { email },
+    });
+
+    if (existingUser) {
+      throw new ConflictException('Email already exists');
+    }
+
+    // Validate role
+    const role = await this.prisma.role.findUnique({
+      where: {
+        id: dto.roleId,
+      },
+    });
+
+    if (!role) {
+      throw new NotFoundException('Role not found');
+    }
+
+    // Hash password
+    const hashedPassword = await bcrypt.hash(dto.password, 12);
+
+    // Create member
+    const member = await this.prisma.user.create({
+      data: {
+        name: dto.name.trim(),
+        email,
+        hashPassword: hashedPassword,
+        phone: dto.phone,
+        roleId: dto.roleId,
+        status: dto.status,
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        status: true,
+        role: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+      },
+    });
+
+    return {
+      success: true,
+      message: 'Member created successfully',
+      data: member,
+    };
   }
 
   async findAll(query: FindMembersDto) {
@@ -119,6 +179,45 @@ export class MembersService {
         hasNext: page < totalPage,
         hasPrevious: page > 1 && total > 0,
       },
+    };
+  }
+
+  async updateStatus(id: string, dto: UpdateMemberStatusDto) {
+    const member = await this.prisma.user.findUnique({
+      where: { id },
+    });
+
+    if (!member) {
+      throw new NotFoundException('Member not found');
+    }
+
+    const updatedMember = await this.prisma.user.update({
+      where: { id },
+      data: {
+        status: dto.status,
+      },
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        phone: true,
+        status: true,
+        role: {
+          select: {
+            id: true,
+            name: true,
+          },
+        },
+      },
+    });
+
+    return {
+      success: true,
+      message:
+        dto.status === 1
+          ? 'Member activated successfully'
+          : 'Member deactivated successfully',
+      data: updatedMember,
     };
   }
 

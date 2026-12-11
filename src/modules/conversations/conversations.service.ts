@@ -7,7 +7,7 @@ import { MessagingPolicyService } from '../facebook/messaging-policy.service.js'
 import { CommunicationStatus, InboxAssignmentScope, InboxQueryDto } from './dto/inbox-query.dto.js';
 import { MessagesQueryDto } from './dto/messages-query.dto.js';
 
-const SEEN_DELAY_MS = 5_000;
+const SEEN_DELAY_MS = 2_500;
 const IGNORE_DELAY_MS = 5 * 60_000;
 
 @Injectable()
@@ -141,7 +141,7 @@ export class ConversationsService {
   }
 
   async opened(conversationId: string, messageId: string, agentId: string) {
-    const message = await this.requireLatestCustomerMessage(conversationId, messageId, agentId);
+    const message = await this.requireCustomerMessage(conversationId, messageId, agentId);
     const now = new Date();
     const receipt = await this.prisma.messageSeenReceipt.upsert({
       where: { messageId_agentId: { messageId, agentId } },
@@ -197,7 +197,7 @@ export class ConversationsService {
       throw new BadRequestException('Playable media must be played before marking it Seen');
     }
     if (!existing.seenAt && !playable && now.getTime() - existing.openedAt.getTime() < SEEN_DELAY_MS) {
-      throw new BadRequestException('Message must remain open for at least 5 seconds');
+      throw new BadRequestException(`Message must remain open for at least ${SEEN_DELAY_MS / 1_000} seconds`);
     }
     const result = await this.prisma.$transaction(async (tx) => {
       await this.markEligibleCustomerMessagesSeen(tx, conversationId, message, agentId, now);
@@ -357,16 +357,6 @@ export class ConversationsService {
         data: { firstSeenAt: now },
       });
     }
-  }
-
-  private async requireLatestCustomerMessage(conversationId: string, messageId: string, agentId: string) {
-    const message = await this.requireCustomerMessage(conversationId, messageId, agentId);
-    const latest = await this.prisma.message.findFirst({
-      where: { conversationId, senderType: 'CUSTOMER' },
-      orderBy: [{ sentAt: 'desc' }, { id: 'desc' }], select: { id: true },
-    });
-    if (latest?.id !== messageId) throw new BadRequestException('Only the latest customer message can be tracked');
-    return message;
   }
 
   private async requireCustomerMessage(conversationId: string, messageId: string, agentId: string) {
