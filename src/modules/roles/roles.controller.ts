@@ -12,6 +12,7 @@ import {
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { CreateRoleDto } from './dto/create-role.dto.js';
+import { UpdateRolePermissionsDto } from './dto/update-role-permissions.dto.js';
 import { UpdateRoleDto } from './dto/update-role.dto.js';
 import { RolesService } from './roles.service.js';
 
@@ -28,6 +29,24 @@ export class RolesController {
   @Get()
   findAll() {
     return this.rolesService.findAll();
+  }
+
+  @Get('permissions')
+  findAllPermissions() {
+    return this.rolesService.findAllPermissions();
+  }
+
+  @Get(':roleId/permissions')
+  findRolePermissions(@Param('roleId', new ParseUUIDPipe()) roleId: string) {
+    return this.rolesService.findRolePermissions(roleId);
+  }
+
+  @Put(':roleId/permissions')
+  updateRolePermissions(
+    @Param('roleId', new ParseUUIDPipe()) roleId: string,
+    @Body() dto: UpdateRolePermissionsDto,
+  ) {
+    return this.rolesService.updateRolePermissions(roleId, dto);
   }
 
   @Get(':id')

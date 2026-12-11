@@ -1,8 +1,8 @@
 import { PrismaMariaDb } from '@prisma/adapter-mariadb';
 import 'dotenv/config';
 import { PrismaClient } from '../../src/generated/prisma/client.js';
+import { seedCeoPermissions } from './ceo-permissions.seed.js';
 import { seedFacebookPages } from './page.seeder.js';
-import { seedPermissionTemplates } from './permission-template.seeder.js';
 import { seedPermissions } from './permission.seeder.js';
 import { seedTicketCategories } from './ticket-category.seeder.js';
 import { seedTickets } from './ticket.seeder.js';
@@ -23,9 +23,7 @@ async function seeder() {
 
   // ! 2. Existing seeders must establish roles before template assignments.
   await seedUsers(prisma);
-
-  // ? Seed default role permission assignments
-  await seedPermissionTemplates(prisma);
+  await seedCeoPermissions(prisma);
 
   await seedFacebookPages(prisma);
   await seedTicketCategories(prisma);

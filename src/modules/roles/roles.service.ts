@@ -8,6 +8,7 @@ import { PrismaService } from '../../database/prisma.service.js';
 import { Prisma } from '../../generated/prisma/client.js';
 
 import { CreateRoleDto } from './dto/create-role.dto.js';
+import { UpdateRolePermissionsDto } from './dto/update-role-permissions.dto.js';
 import { UpdateRoleDto } from './dto/update-role.dto.js';
 
 @Injectable()
@@ -73,9 +74,7 @@ export class RolesService {
       },
     });
 
-    if (!role) {
-      throw new NotFoundException('Role not found');
-    }
+    if (!role) throw new NotFoundException('Role not found');
 
     return {
       ...role,
@@ -122,6 +121,76 @@ export class RolesService {
       this.handlePrismaError(error);
     }
   }
+
+  async findAllPermissions() {
+    return this.prisma.permission.findMany({
+      orderBy: {
+        name: 'asc',
+      },
+    });
+  }
+
+  async findRolePermissions(roleId: string) {
+    const role = await this.prisma.role.findUnique({
+      where: { id: roleId },
+      select: { id: true },
+    });
+
+    if (!role) throw new NotFoundException('Role not found');
+
+    const assignments = await this.prisma.rolePermission.findMany({
+      where: { roleId },
+      select: {
+        permissionId: true,
+      },
+    });
+
+    return {
+      roleId,
+      permissionIds: assignments.map((assignment) => assignment.permissionId),
+    };
+  }
+
+  async updateRolePermissions(roleId: string, dto: UpdateRolePermissionsDto) {
+    return this.prisma.$transaction(async (tx) => {
+      const role = await tx.role.findUnique({
+        where: { id: roleId },
+        select: { id: true },
+      });
+
+      if (!role) throw new NotFoundException('Role not found');
+
+      const permissionCount = await tx.permission.count({
+        where: {
+          id: {
+            in: dto.permissionIds,
+          },
+        },
+      });
+
+      if (permissionCount !== dto.permissionIds.length)
+        throw new NotFoundException('One or more permissions were not found');
+
+      await tx.rolePermission.deleteMany({
+        where: { roleId },
+      });
+
+      if (dto.permissionIds.length > 0)
+        await tx.rolePermission.createMany({
+          data: dto.permissionIds.map((permissionId) => ({
+            roleId,
+            permissionId,
+          })),
+        });
+
+      return {
+        roleId,
+        permissionIds: dto.permissionIds,
+      };
+    });
+  }
+
+  // ===================== HELPER =====================
 
   private handlePrismaError(error: unknown): never {
     if (error instanceof Prisma.PrismaClientKnownRequestError) {
