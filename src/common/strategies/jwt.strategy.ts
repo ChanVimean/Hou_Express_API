@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import type { Request } from 'express';
 import { ExtractJwt, Strategy } from 'passport-jwt';
-import { Role } from '../../../common/constants/role.constants.js';
+import { Role } from '../constants/role.constants.js';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
