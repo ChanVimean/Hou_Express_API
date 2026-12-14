@@ -1,20 +1,20 @@
 import {
-  Controller,
-  Post,
   Body,
-  UseGuards,
-  Res,
+  Controller,
   Get,
+  HttpCode,
+  HttpStatus,
+  Post,
   Req,
+  Res,
+  UseGuards,
 } from '@nestjs/common';
-import { AuthService } from './auth.service.js';
-import { RegisterDto } from './dto/register.dto.js';
-import { LoginDto } from './dto/login.dto.js';
+import type { Request, Response } from 'express';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
-import type { Response } from 'express';
+import { AuthService } from './auth.service.js';
 import type { AuthenticatedRequestDto } from './dto/authenticated-request.dto.js';
-import type { Request } from 'express';
-import { HttpCode, HttpStatus } from '@nestjs/common';
+import { LoginDto } from './dto/login.dto.js';
+import { RegisterDto } from './dto/register.dto.js';
 
 @Controller('auth')
 export class AuthController {
@@ -56,7 +56,10 @@ export class AuthController {
   // This allows users to clear cookies even after access-token expiry.
   @Post('logout')
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
-    await this.authService.logout(req.cookies?.refresh_token, req.cookies?.access_token);
+    await this.authService.logout(
+      req.cookies?.refresh_token,
+      req.cookies?.access_token,
+    );
     this.clearAuthCookies(res);
 
     return {
@@ -70,19 +73,34 @@ export class AuthController {
     return this.authService.getMe(req.user.userId);
   }
 
-  private setAuthCookies(res: Response, accessToken: string, refreshToken: string) {
+  private setAuthCookies(
+    res: Response,
+    accessToken: string,
+    refreshToken: string,
+  ) {
     const isProduction = process.env.NODE_ENV === 'production';
     res.cookie('access_token', accessToken, {
-      httpOnly: true, secure: isProduction, sameSite: 'lax', path: '/',
+      httpOnly: true,
+      secure: isProduction,
+      sameSite: 'lax',
+      path: '/',
     });
     res.cookie('refresh_token', refreshToken, {
-      httpOnly: true, secure: isProduction, sameSite: 'lax', path: '/',
+      httpOnly: true,
+      secure: isProduction,
+      sameSite: 'lax',
+      path: '/',
     });
   }
 
   private clearAuthCookies(res: Response) {
     const isProduction = process.env.NODE_ENV === 'production';
-    const options = { httpOnly: true, secure: isProduction, sameSite: 'lax' as const, path: '/' };
+    const options = {
+      httpOnly: true,
+      secure: isProduction,
+      sameSite: 'lax' as const,
+      path: '/',
+    };
     res.clearCookie('access_token', options);
     res.clearCookie('refresh_token', options);
   }

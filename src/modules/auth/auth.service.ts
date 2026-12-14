@@ -33,12 +33,17 @@ export class AuthService {
   async verifySessionAccessToken(token: string) {
     try {
       const { sub, sid, exp } = await this.jwtService.verifyAsync<{
-        sub?: unknown; sid?: unknown; exp?: unknown;
+        sub?: unknown;
+        sid?: unknown;
+        exp?: unknown;
       }>(token);
       if (
-        typeof sub === 'string' && sub &&
-        typeof sid === 'string' && SESSION_ID.test(sid) &&
-        typeof exp === 'number' && Number.isSafeInteger(exp)
+        typeof sub === 'string' &&
+        sub &&
+        typeof sid === 'string' &&
+        SESSION_ID.test(sid) &&
+        typeof exp === 'number' &&
+        Number.isSafeInteger(exp)
       ) {
         return { userId: sub, sessionId: sid, expiresAt: exp * 1_000 };
       }
@@ -258,7 +263,10 @@ export class AuthService {
       });
       sessionId = session?.id;
     }
-    const access = !sessionId && accessToken ? await this.verifySessionAccessToken(accessToken) : null;
+    const access =
+      !sessionId && accessToken
+        ? await this.verifySessionAccessToken(accessToken)
+        : null;
     const id = sessionId ?? access?.sessionId;
     if (id) {
       await this.prisma.refreshSession.updateMany({
@@ -283,6 +291,7 @@ export class AuthService {
         name: true,
         email: true,
         status: true,
+        roleId: true,
         role: {
           select: {
             name: true,
@@ -299,6 +308,7 @@ export class AuthService {
       email: user.email,
       status: user.status,
       role: user.role.name,
+      roleId: user.roleId,
     };
   }
 
