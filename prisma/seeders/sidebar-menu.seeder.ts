@@ -19,9 +19,18 @@ const sidebarGroups = [
     ],
   },
   {
+    key: 'automation',
+    label: 'AUTOMATION',
+    sortOrder: 3,
+    items: [
+      { key: 'comment-automation', label: 'Comment Automation', sortOrder: 1 },
+      { key: 'messenger-flows', label: 'Messenger Flows', sortOrder: 2 },
+    ],
+  },
+  {
     key: 'ticket-management',
     label: 'TICKET MANAGEMENT',
-    sortOrder: 3,
+    sortOrder: 4,
     items: [
       { key: 'tickets', label: 'Tickets', sortOrder: 1 },
       { key: 'ticket-categories', label: 'Ticket Categories', sortOrder: 2 },
@@ -30,7 +39,7 @@ const sidebarGroups = [
   {
     key: 'customer-lead-records',
     label: 'CUSTOMER & LEAD RECORDS',
-    sortOrder: 4,
+    sortOrder: 5,
     items: [
       {
         key: 'lead-request-tracking',
@@ -45,7 +54,7 @@ const sidebarGroups = [
   {
     key: 'users-team-members',
     label: 'USERS & TEAM MEMBERS',
-    sortOrder: 5,
+    sortOrder: 6,
     items: [
       { key: 'members', label: 'Members', sortOrder: 1 },
       { key: 'role-management', label: 'Role Management', sortOrder: 2 },
@@ -54,19 +63,19 @@ const sidebarGroups = [
   {
     key: 'follow-up-workflow',
     label: 'FOLLOW-UP WORKFLOW',
-    sortOrder: 6,
+    sortOrder: 7,
     items: [{ key: 'work-flow', label: 'Work Flow', sortOrder: 1 }],
   },
   {
     key: 'sales-pipeline',
     label: 'SALES PIPELINE',
-    sortOrder: 7,
+    sortOrder: 8,
     items: [{ key: 'sale-pipeline', label: 'Sale Pipeline', sortOrder: 1 }],
   },
   {
     key: 'report-center',
     label: 'REPORT CENTER',
-    sortOrder: 8,
+    sortOrder: 9,
     items: [
       { key: 'qualified-leads', label: 'Qualified Leads', sortOrder: 1 },
       {
@@ -90,13 +99,13 @@ const sidebarGroups = [
   {
     key: 'facebook',
     label: 'FACEBOOK',
-    sortOrder: 9,
+    sortOrder: 10,
     items: [{ key: 'facebook-pages', label: 'Facebook Pages', sortOrder: 1 }],
   },
   {
     key: 'access-reliability',
     label: 'ACCESS & RELIABILITY',
-    sortOrder: 10,
+    sortOrder: 11,
     items: [
       { key: 'assigned-customers', label: 'Assigned Customers', sortOrder: 1 },
       { key: 'team-overview', label: 'Team Overview', sortOrder: 2 },
