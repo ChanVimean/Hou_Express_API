@@ -2,8 +2,8 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { PrismaService } from '../../database/prisma.service.js';
 import { SalesStatus } from '../../generated/prisma/enums.js';
 import { ChatGateway } from '../chat/chat.gateway.js';
-import { inboxPageFilter, requireActivePage, requirePageActor, type PageActor } from '../facebook/facebook-page-access.js';
-import { MessagingPolicyService } from '../facebook/messaging-policy.service.js';
+import { inboxPageFilter, requireActivePage, requirePageActor, type PageActor } from '../facebook/pages/facebook-page-access.js';
+import { MessagingPolicyService } from '../facebook/messaging/messaging-policy.service.js';
 import { CommunicationStatus, InboxAssignmentScope, InboxQueryDto } from './dto/inbox-query.dto.js';
 import { MessagesQueryDto } from './dto/messages-query.dto.js';
 

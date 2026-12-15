@@ -1,17 +1,22 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
-import { PrismaService } from '../../database/prisma.service.js';
-import { isPageConnectRole, requirePageActor, type PageActor } from './facebook-page-access.js';
-import { FacebookPageCredentialService } from './facebook-page-credential.service.js';
+import { setTimeout as delay } from 'node:timers/promises';
+import { PrismaService } from '../../../database/prisma.service.js';
+import { logConnectFailure } from '../facebook-connect-diagnostics.js';
+import { isPageConnectRole, requirePageActor, type PageActor } from '../pages/facebook-page-access.js';
+import { FacebookPageCredentialService } from '../pages/facebook-page-credential.service.js';
 
 type GraphPage = { id?: string; name?: string; access_token?: string };
-type GraphPageList = { data?: GraphPage[]; paging?: { next?: string }; error?: { message?: string; code?: number } };
+type GraphResponse = { error?: { code?: number; error_subcode?: number; fbtrace_id?: string } };
+type GraphPageList = GraphResponse & { data?: GraphPage[]; paging?: { next?: string } };
 
 export const OAUTH_STATE_TTL = 10 * 60 * 1000;
 
 @Injectable()
 export class FacebookOAuthService {
+  private readonly logger = new Logger(FacebookOAuthService.name);
+
   constructor(
     private readonly config: ConfigService,
     private readonly credentials: FacebookPageCredentialService,
@@ -34,20 +39,31 @@ export class FacebookOAuthService {
   }
 
   async complete(code: string | undefined, state: string | undefined, userId: string) {
-    const connectingUser = this.readState(state);
-    if (userId !== connectingUser.id) throw new ForbiddenException('Facebook OAuth state belongs to a different user');
+    let connectingUser: PageActor;
+    try {
+      connectingUser = this.readState(state);
+      if (userId !== connectingUser.id) throw new ForbiddenException('Facebook OAuth state belongs to a different user');
+    } catch (error) {
+      logConnectFailure(this.logger, 'state_validation', 'signed_state_rejected');
+      throw error;
+    }
     const actor = await requirePageActor(this.prisma, connectingUser.id);
     if (actor.role !== connectingUser.role || !isPageConnectRole(actor.role)) {
       throw new ForbiddenException('Facebook Page connection is no longer authorized');
     }
-    if (!code) throw new BadRequestException('Facebook did not return an authorization code');
+    if (!code) {
+      logConnectFailure(this.logger, 'oauth_callback', 'missing_authorization_code');
+      throw new BadRequestException('Facebook did not return an authorization code');
+    }
     const shortLived = await this.exchangeCode(code);
     const userToken = await this.exchangeLongLived(shortLived);
     const pages = await this.listPages(userToken);
     let connected = 0;
     let failed = 0;
     for (const page of pages) {
-      if (!page.id || !page.name || !page.access_token) {
+      if (typeof page?.id !== 'string' || !page.id.trim() || typeof page.name !== 'string' || !page.name.trim()
+        || typeof page.access_token !== 'string' || !page.access_token.trim()) {
+        logConnectFailure(this.logger, 'page_discovery', 'incomplete_page_record');
         failed += 1;
         continue;
       }
@@ -60,7 +76,8 @@ export class FacebookOAuthService {
         if (saved) connected += 1;
         else failed += 1;
       } catch (error) {
-        if (!(error instanceof ConflictException)) throw error;
+        // A failed subscription or conflicting owner must not block other authorized Pages.
+        if (!(error instanceof ConflictException || error instanceof BadGatewayException)) throw error;
         failed += 1;
       }
     }
@@ -73,8 +90,11 @@ export class FacebookOAuthService {
     url.searchParams.set('client_secret', this.appSecret());
     url.searchParams.set('redirect_uri', this.redirectUri());
     url.searchParams.set('code', code);
-    const body = await this.graphGet<{ access_token?: string }>(url);
-    if (!body?.access_token) throw new ServiceUnavailableException('Facebook did not return a user token');
+    const { body, status } = await this.graphGet<GraphResponse & { access_token?: string }>(url, 'access_token_exchange');
+    if (typeof body?.access_token !== 'string' || !body.access_token.trim()) {
+      logConnectFailure(this.logger, 'access_token_exchange', 'missing_access_token', status, body?.error);
+      throw new ServiceUnavailableException('Facebook did not return a user token');
+    }
     return body.access_token;
   }
 
@@ -84,8 +104,12 @@ export class FacebookOAuthService {
     url.searchParams.set('client_id', this.appId());
     url.searchParams.set('client_secret', this.appSecret());
     url.searchParams.set('fb_exchange_token', shortLived);
-    const body = await this.graphGet<{ access_token?: string }>(url);
-    return body?.access_token ?? shortLived;
+    const { body, status } = await this.graphGet<GraphResponse & { access_token?: string }>(url, 'long_lived_token_exchange');
+    if (typeof body?.access_token !== 'string' || !body.access_token.trim()) {
+      logConnectFailure(this.logger, 'long_lived_token_exchange', 'missing_long_lived_token', status, body?.error);
+      throw new ServiceUnavailableException('Facebook did not return a long-lived token');
+    }
+    return body.access_token;
   }
 
   private async listPages(userToken: string) {
@@ -93,23 +117,53 @@ export class FacebookOAuthService {
     let next = `https://graph.facebook.com/${this.version()}/me/accounts?fields=id,name,access_token&limit=50`;
     const headers = { Authorization: `Bearer ${userToken}` };
     for (let page = 0; page < 10 && next; page += 1) {
-      const url = new URL(next);
-      if (url.origin !== 'https://graph.facebook.com') throw new ServiceUnavailableException('Facebook Page list failed');
-      const body = await this.graphGet<GraphPageList>(url, 'Facebook Page list failed', headers);
+      let url: URL;
+      try {
+        url = new URL(next);
+        if (url.origin !== 'https://graph.facebook.com') throw new ServiceUnavailableException('Facebook Page list failed');
+      } catch {
+        logConnectFailure(this.logger, 'page_discovery', 'invalid_graph_url');
+        throw new ServiceUnavailableException('Facebook Page list failed');
+      }
+      const { body, status } = await this.graphGet<GraphPageList>(url, 'page_discovery', headers);
+      if (body?.error || !Array.isArray(body?.data)) {
+        logConnectFailure(this.logger, 'page_discovery', 'missing_or_invalid_page_list', status, body?.error);
+        throw new ServiceUnavailableException('Facebook Page list failed');
+      } else if (page === 0 && body.data.length === 0 && !body.paging?.next) {
+        logConnectFailure(this.logger, 'page_discovery', 'no_pages_returned', status);
+      }
       pages.push(...(body.data ?? []));
       next = body.paging?.next ?? '';
     }
     return pages;
   }
 
-  private async graphGet<T>(url: URL, message = 'Facebook token exchange failed', headers?: HeadersInit): Promise<T> {
-    try {
-      const response = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(5_000) });
-      if (!response.ok) throw new Error();
-      return await response.json() as T;
-    } catch {
-      throw new ServiceUnavailableException(message);
+  private async graphGet<T extends GraphResponse>(
+    url: URL,
+    stage: 'access_token_exchange' | 'long_lived_token_exchange' | 'page_discovery',
+    headers?: HeadersInit,
+  ): Promise<{ body: T; status: number }> {
+    const message = stage === 'page_discovery' ? 'Facebook Page list failed' : 'Facebook token exchange failed';
+    // An authorization code is single use. Only discovery is safe to replay after a lost response.
+    const retries = stage === 'page_discovery' ? 2 : 0;
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      if (attempt > 0) await delay(250 * attempt);
+      let status: number | null = null;
+      const signal = AbortSignal.timeout(5_000);
+      try {
+        const response = await fetch(url, { headers, redirect: 'error', signal });
+        status = response.status;
+        const body = await response.json() as T;
+        if (response.ok && !body?.error) return { body, status };
+        logConnectFailure(this.logger, stage, 'graph_request_rejected', status, body?.error);
+        if (status !== 500 || body?.error?.code !== 2) break;
+      } catch {
+        const reason = signal.aborted ? 'graph_timeout' : status === null ? 'graph_transport_failure' : 'invalid_graph_response';
+        logConnectFailure(this.logger, stage, reason, status);
+        if (status !== null && !signal.aborted) break;
+      }
     }
+    throw new ServiceUnavailableException(message);
   }
 
   private signState(actor: PageActor) {

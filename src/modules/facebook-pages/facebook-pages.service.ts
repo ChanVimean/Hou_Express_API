@@ -2,8 +2,8 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { UserRoles } from '../../common/constants/role.constants.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import type { PageConnectionStatus } from '../../generated/prisma/enums.js';
-import { inboxPageFilter, requirePageActor } from '../facebook/facebook-page-access.js';
-import { connectionRequestSelect } from '../facebook/facebook-page-credential.service.js';
+import { inboxPageFilter, requirePageActor } from '../facebook/pages/facebook-page-access.js';
+import { connectionRequestSelect } from '../facebook/pages/facebook-page-credential.service.js';
 
 @Injectable()
 export class FacebookPagesService {

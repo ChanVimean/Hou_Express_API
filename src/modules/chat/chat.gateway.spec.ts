@@ -209,6 +209,15 @@ describe('Inbox gateway security', () => {
     expect(gateway.server.adapter.rooms.has('page:page-a')).toBe(false);
   });
 
+  it('preserves the standby channel for an authorized inbox socket', async () => {
+    const selected = client(token());
+    await connect(selected);
+    await room(selected, 'page:join', { pageId: 'page-a' });
+    const received = new Promise(resolve => selected.once('message:new', resolve));
+    await gateway.emitNewMessage({ ...event, channel: 'standby' });
+    await expect(received).resolves.toEqual({ ...event, channel: 'standby' });
+  });
+
   it('disconnects on stored session expiry and removes room membership', async () => {
     const socket = client(token({ sessionExpiry: 1_000 }));
     await connect(socket);

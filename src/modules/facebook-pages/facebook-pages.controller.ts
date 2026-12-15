@@ -6,8 +6,8 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../../common/guards/role.guard.js';
 import { ConversationsService } from '../conversations/conversations.service.js';
 import { InboxQueryDto } from '../conversations/dto/inbox-query.dto.js';
-import { FacebookConnectAuthGuard } from '../facebook/facebook-connect-auth.guard.js';
-import { FacebookPageCredentialService } from '../facebook/facebook-page-credential.service.js';
+import { FacebookConnectAuthGuard } from '../facebook/oauth/facebook-connect-auth.guard.js';
+import { FacebookPageCredentialService } from '../facebook/pages/facebook-page-credential.service.js';
 import { ConnectionRequestQueryDto, ReviewConnectionRequestDto } from './dto/connection-request.dto.js';
 import { FacebookPagesService } from './facebook-pages.service.js';
 

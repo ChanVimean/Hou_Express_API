@@ -13,7 +13,7 @@ import { Readable } from 'node:stream';
 import { createReadStream } from 'node:fs';
 import { AttachmentType, ImageStorageService } from './image-storage.service.js';
 import { fetchTrustedFacebookMedia } from './trusted-facebook-media.js';
-import { FacebookPageCredentialService } from '../facebook/facebook-page-credential.service.js';
+import { FacebookPageCredentialService } from '../facebook/pages/facebook-page-credential.service.js';
 
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
 const VIDEO_TYPES = new Set(['video/mp4']);

@@ -1,6 +1,6 @@
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
-import { UserRoles } from '../../common/constants/role.constants.js';
-import type { Prisma } from '../../generated/prisma/client.js';
+import { UserRoles } from '../../../common/constants/role.constants.js';
+import type { Prisma } from '../../../generated/prisma/client.js';
 
 export const pageAccessSelect = { merchantId: true, connectionStatus: true, isActive: true } as const;
 type PageAccess = Prisma.FacebookPageGetPayload<{ select: typeof pageAccessSelect }>;

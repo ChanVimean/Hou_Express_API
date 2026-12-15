@@ -18,13 +18,16 @@ import { ConversationsController } from '../src/modules/conversations/conversati
 import { ConversationsService } from '../src/modules/conversations/conversations.service.js';
 import { FacebookPagesController } from '../src/modules/facebook-pages/facebook-pages.controller.js';
 import { FacebookPagesService } from '../src/modules/facebook-pages/facebook-pages.service.js';
-import { FacebookConnectAuthGuard } from '../src/modules/facebook/facebook-connect-auth.guard.js';
-import { FacebookOAuthController } from '../src/modules/facebook/facebook-oauth.controller.js';
-import { FacebookOAuthService } from '../src/modules/facebook/facebook-oauth.service.js';
-import { FacebookPageCredentialService } from '../src/modules/facebook/facebook-page-credential.service.js';
+import { FacebookCommentsService } from '../src/modules/facebook/comments/facebook-comments.service.js';
+import { MessagingPolicyService } from '../src/modules/facebook/messaging/messaging-policy.service.js';
+import { FacebookConnectAuthGuard } from '../src/modules/facebook/oauth/facebook-connect-auth.guard.js';
+import { FacebookOAuthController } from '../src/modules/facebook/oauth/facebook-oauth.controller.js';
+import { FacebookOAuthService } from '../src/modules/facebook/oauth/facebook-oauth.service.js';
+import { FacebookPageCredentialService } from '../src/modules/facebook/pages/facebook-page-credential.service.js';
 import { MediaUploadsService } from '../src/modules/messages/media-uploads.service.js';
 import { MessagesService } from '../src/modules/messages/messages.service.js';
 import { UploadOperationService } from '../src/modules/messages/upload-operation.service.js';
+import { WebhooksService } from '../src/modules/webhooks/webhooks.service.js';
 
 // Set this to a loopback MySQL URL for an account that can create disposable databases.
 const databaseUrl = process.env.FACEBOOK_APPROVAL_TEST_DATABASE_URL;
@@ -69,7 +72,9 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
       subscriptions.delete(id);
       return Response.json({ success: true });
     }
-    return Response.json({ data: subscriptions.has(id) ? [{ id: appId }] : [{ id: 'another-app' }] });
+    return Response.json({ data: subscriptions.has(id)
+      ? [{ id: appId, subscribed_fields: ['messages', 'messaging_postbacks', 'feed'] }]
+      : [{ id: 'another-app' }] });
   });
 
   async function createUser(role: string, name: string) {
@@ -255,13 +260,75 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
     expect(page.pageAccessTokenEncrypted).toEqual(expect.any(String));
     expect(page.pageAccessTokenEncrypted).not.toContain(pageToken);
     expect(subscriptions.has(metaId)).toBe(role === 'CEO');
-    expect(graph.mock.calls.filter(([url]) => String(url).endsWith('/subscribed_apps'))).toHaveLength(role === 'CEO' ? 1 : 0);
+    const operations = graph.mock.calls.filter(([url]) => new URL(url).pathname.endsWith('/subscribed_apps'));
+    expect(operations.map(([, init]) => init?.method ?? 'GET')).toEqual(role === 'CEO' ? ['POST', 'GET'] : []);
+  });
+
+  it('reports a failed CEO connection when every discovered Page belongs to a merchant', async () => {
+    await connectPage('merchant-reserved');
+    const pending = await getPage('merchant-reserved');
+    graphPages.push({ id: pending.metaPageId, name: pending.name, access_token: pageToken });
+    const access = cookie(ceo, 'CEO');
+    const start = await http().get('/facebook/pages/connect').set('Cookie', access).expect(302);
+    const state = new URL(start.headers.location).searchParams.get('state')!;
+    const stateCookie = (start.headers['set-cookie'] as unknown as string[])[0].split(';')[0];
+    await http().get('/facebook/pages/connect/callback').query({ code: 'fixture-code', state })
+      .set('Cookie', access + '; ' + stateCookie).expect(302)
+      .expect('Location', 'http://localhost:3000/inbox?facebook=error&connected=0&failed=1');
+    expect(await getPage('merchant-reserved')).toMatchObject({
+      merchantId: merchant, connectionStatus: 'PENDING', isActive: false,
+      pageAccessTokenEncrypted: pending.pageAccessTokenEncrypted,
+    });
+    expect(subscriptions.size).toBe(0);
   });
 
   it('leaves a new company Page inactive if subscription fails', async () => {
     failSubscribe = true;
     await expect(connectPage('ceo-failed', ceo, 'CEO')).resolves.toBe(false);
     expect(await getPage('ceo-failed')).toMatchObject({ merchantId: null, isActive: false, connectionStatus: 'APPROVED' });
+  });
+
+  it('renews an approved merchant credential only for its owner and preserves the CEO review', async () => {
+    await connectPage('merchant-renew');
+    const pending = await getPage('merchant-renew');
+    await credentials.review(pending.id, ceo, 'APPROVED', 'Reviewed');
+    const approved = await getPage('merchant-renew');
+    graph.mockClear();
+    await expect(connectPage('merchant-renew', other)).rejects.toMatchObject({ status: 409 });
+    await expect(connectPage('merchant-renew', ceo, 'CEO')).rejects.toMatchObject({ status: 409 });
+    expect(graph).not.toHaveBeenCalled();
+    graph.mockResolvedValueOnce(Response.json({ error: { code: 190 } }, { status: 400 }));
+    await expect(connectPage('merchant-renew')).rejects.toMatchObject({ status: 502 });
+    expect((await getPage('merchant-renew')).pageAccessTokenEncrypted).toBe(approved.pageAccessTokenEncrypted);
+    await expect(connectPage('merchant-renew')).resolves.toBe(true);
+    const renewed = await getPage('merchant-renew');
+    expect(renewed).toMatchObject({
+      connectionStatus: 'APPROVED', isActive: true, merchantId: merchant, reviewedById: ceo,
+      reviewedAt: approved.reviewedAt, reviewNote: 'Reviewed',
+    });
+    expect(renewed.pageAccessTokenEncrypted).not.toBe(approved.pageAccessTokenEncrypted);
+    expect(graph.mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual(['GET', 'GET']);
+  });
+
+  it('keeps a merchant pending when Meta access is revoked and permits a fresh request and approval', async () => {
+    await connectPage('revoked');
+    const pending = await getPage('revoked');
+    graph.mockResolvedValueOnce(Response.json({ error: { code: 190 } }, { status: 400 }));
+    await expect(credentials.review(pending.id, ceo, 'APPROVED')).rejects.toMatchObject({ status: 502 });
+    expect(await getPage('revoked')).toMatchObject({
+      connectionStatus: 'PENDING', isActive: false, reviewedById: null,
+      pageAccessTokenEncrypted: pending.pageAccessTokenEncrypted,
+    });
+    await connectPage('revoked');
+    await credentials.review(pending.id, ceo, 'APPROVED');
+    const approved = await getPage('revoked');
+    graph.mockResolvedValueOnce(Response.json({ data: [{ id: appId }] }))
+      .mockResolvedValueOnce(Response.json({ success: true }))
+      .mockResolvedValueOnce(Response.json({ error: { code: 190 } }, { status: 400 }));
+    await expect(credentials.review(pending.id, ceo, 'REJECTED')).rejects.toMatchObject({ status: 502 });
+    expect(await getPage('revoked')).toMatchObject({
+      connectionStatus: 'APPROVED', isActive: true, pageAccessTokenEncrypted: approved.pageAccessTokenEncrypted,
+    });
   });
 
   it('enforces ownership across rejected, pending and approved Pages and concurrent first claims', async () => {
@@ -336,7 +403,7 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
     await credentials.review(subscribed.id, ceo, 'APPROVED');
     await http().patch('/facebook-pages/connection-requests/' + subscribed.id + '/reject')
       .set('Cookie', cookie(ceo, 'CEO')).expect(200);
-    expect(graph.mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual(['GET', 'POST', 'GET', 'DELETE']);
+    expect(graph.mock.calls.map(([, init]) => init?.method ?? 'GET')).toEqual(['GET', 'POST', 'GET', 'GET', 'DELETE', 'GET']);
     expect(subscriptions.has('reject-subscribed')).toBe(false);
     expect((await getPage('reject-subscribed')).pageAccessTokenEncrypted).toBeNull();
   });
@@ -473,6 +540,47 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
     const missingUserId = 'access_token=' + jwt.sign({ role: 'CEO' });
     await http().get('/facebook-pages').set('Cookie', missingUserId).expect(403);
   }, 15_000);
+
+  it.each(['messaging', 'standby'] as const)('persists %s once across redelivery and emits after commit', async channel => {
+    const metaPageId = 'inbound-' + channel;
+    await connectPage(metaPageId, ceo, 'CEO');
+    const page = await getPage(metaPageId);
+    graph.mockClear();
+    const config = new ConfigService();
+    const policy = new MessagingPolicyService(prisma as PrismaService, config);
+    const gateway = { emitNewMessage: vi.fn(), emitConversationUpdated: vi.fn() };
+    const sendMessage = vi.fn();
+    const service = new MessagesService(
+      prisma as PrismaService, gateway as never, { getUserProfile: async () => null } as never,
+      { sendMessage } as never, {} as never, {} as never, policy,
+    );
+    const webhooks = new WebhooksService(config, service, new FacebookCommentsService());
+    const mid = 'mid.' + channel;
+    const event = {
+      sender: { id: 'customer' }, recipient: { id: metaPageId }, timestamp: Date.now(),
+      message: { mid, text: 'Inbound text' },
+    };
+    const deliver = (source: 'messaging' | 'standby') => webhooks.handleWebhook({
+      object: 'page', entry: [{ id: metaPageId, time: event.timestamp, [source]: [event] }],
+    });
+    await deliver(channel);
+    await deliver(channel === 'standby' ? 'messaging' : 'standby');
+    const rows = await prisma.message.findMany({ where: { metaMessageId: mid }, include: { conversation: true } });
+    expect(rows).toHaveLength(1);
+    const [saved] = rows;
+    expect(saved).toMatchObject({
+      senderType: 'CUSTOMER', senderId: 'customer', text: event.message.text, sentAt: new Date(event.timestamp),
+      conversation: { pageId: page.id, customerPsid: 'customer', lastMessage: event.message.text },
+    });
+    const ids = { pageId: page.id, conversationId: saved.conversationId, messageId: saved.id };
+    expect(gateway.emitNewMessage).toHaveBeenCalledExactlyOnceWith({ ...ids, channel });
+    expect(gateway.emitConversationUpdated).toHaveBeenCalledExactlyOnceWith({ ...ids, reason: 'COMMUNICATION' });
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(graph).not.toHaveBeenCalled();
+    await expect(policy.resolve({ conversationId: saved.conversationId, agentId: ceo, purpose: 'automated' }))
+      .resolves.toMatchObject({ canSend: false, messaging: null, reason: 'FACEBOOK_THREAD_CONTROL_REQUIRED' });
+    await expect(policy.requireManualReply(saved.conversationId, ceo)).resolves.toMatchObject({ canSend: true });
+  });
 
   it('preserves the disconnect route and enforces company and merchant ownership', async () => {
     for (const [id, role] of [[merchant, 'MERCHANT'], [ceo, 'CEO']]) {

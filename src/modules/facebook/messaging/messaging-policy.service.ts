@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { PrismaService } from '../../database/prisma.service.js';
+import { PrismaService } from '../../../database/prisma.service.js';
 import { readFacebookHumanAgentSettings } from './facebook-human-agent.config.js';
 import {
   evaluateMessagingPolicy,
@@ -92,13 +92,18 @@ export class MessagingPolicyService {
     },
   ) {
     const settings = this.settings();
-    return evaluateMessagingPolicy({
+    const decision = evaluateMessagingPolicy({
       now: input.now ?? new Date(),
       lastCustomerMessageAt,
       humanAgentEnabled: settings.enabled,
       humanAgentAccessVerified: settings.accessVerified,
       manualCustomerSupport: input.purpose === 'customer_support' && input.agentId.trim().length > 0,
     });
+    // A recent inbound message can arrive on standby. This service has no verified thread owner.
+    if (input.purpose === 'automated' && decision.canSend) {
+      return { ...decision, canSend: false, messaging: null, reason: 'FACEBOOK_THREAD_CONTROL_REQUIRED' as const };
+    }
+    return decision;
   }
 
   private async latestCustomerSentAt(conversationId: string) {

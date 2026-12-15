@@ -1,6 +1,6 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { FacebookPageCredentialService } from './facebook-page-credential.service.js';
+import { FacebookPageCredentialService } from '../pages/facebook-page-credential.service.js';
 type FacebookUserProfile = {
   id: string;
   first_name?: string;

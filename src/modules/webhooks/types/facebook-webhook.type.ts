@@ -3,10 +3,14 @@ export interface FacebookWebhookPayload {
   entry: FacebookEntry[];
 }
 
+export type MessengerChannel = 'messaging' | 'standby';
+
 export interface FacebookEntry {
   id: string;
   time: number;
+  changes?: unknown[];
   messaging?: FacebookMessagingEvent[];
+  standby?: FacebookMessagingEvent[];
 }
 
 export interface FacebookMessagingEvent {
