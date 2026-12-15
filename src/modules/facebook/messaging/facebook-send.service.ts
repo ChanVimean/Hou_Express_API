@@ -10,8 +10,8 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { FacebookPageCredentialService } from './facebook-page-credential.service.js';
-import { uploadDiagnostic } from '../messages/upload-diagnostic.js';
+import { FacebookPageCredentialService } from '../pages/facebook-page-credential.service.js';
+import { uploadDiagnostic } from '../../messages/upload-diagnostic.js';
 import {
   isTrustedMessagingPayload,
   messagingPolicyException,

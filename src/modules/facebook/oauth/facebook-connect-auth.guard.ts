@@ -1,7 +1,7 @@
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import type { Request, Response } from 'express';
-import { AuthService } from '../auth/auth.service.js';
+import { AuthService } from '../../auth/auth.service.js';
 
 type AuthenticatedRequest = Request & {
   cookies?: Record<string, string>;

@@ -1,4 +1,7 @@
+import type { MessengerChannel } from '../../webhooks/types/facebook-webhook.type.js';
+
 export interface NewMessageEvent {
+  channel?: MessengerChannel;
   pageId: string;
   conversationId: string;
   messageId: string;

@@ -15,7 +15,7 @@ import type { IncomingMessage } from 'node:http';
 import type { Namespace, Socket } from 'socket.io';
 import { PrismaService } from '../../database/prisma.service.js';
 import { AuthService } from '../auth/auth.service.js';
-import { canAccessPage, pageAccessSelect, type PageActor } from '../facebook/facebook-page-access.js';
+import { canAccessPage, pageAccessSelect, type PageActor } from '../facebook/pages/facebook-page-access.js';
 import { INBOX_REPLY_PERMISSION_SLUGS } from '../messages/inbox-reply-permission.js';
 import { inboxRequestOrigin, isTrustedInboxOrigin } from './inbox-origin.js';
 import type { ConversationUpdatedEvent, NewMessageEvent } from './types/inbox-event.types.js';
@@ -134,8 +134,10 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     return this.changePageRoom(client, data, false);
   }
 
-  emitNewMessage({ pageId, conversationId, messageId }: NewMessageEvent) {
-    return this.emitToPage('message:new', { pageId, conversationId, messageId });
+  emitNewMessage({ pageId, conversationId, messageId, channel }: NewMessageEvent) {
+    const event: NewMessageEvent = { pageId, conversationId, messageId };
+    if (channel === 'messaging' || channel === 'standby') event.channel = channel;
+    return this.emitToPage('message:new', event);
   }
 
   emitConversationUpdated({ pageId, conversationId, messageId, unseenMessageCount, reason }: ConversationUpdatedEvent) {

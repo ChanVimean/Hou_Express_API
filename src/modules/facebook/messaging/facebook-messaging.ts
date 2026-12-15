@@ -14,6 +14,7 @@ export type FacebookMessagingPayload =
 import { UnprocessableEntityException } from '@nestjs/common';
 
 export type FacebookMessagingReason =
+  | 'FACEBOOK_THREAD_CONTROL_REQUIRED'
   | 'FACEBOOK_HUMAN_AGENT_DISABLED'
   | 'FACEBOOK_HUMAN_AGENT_PERMISSION_REQUIRED'
   | 'FACEBOOK_HUMAN_AGENT_NOT_ELIGIBLE'
@@ -146,6 +147,7 @@ export function evaluateMessagingPolicy(input: {
 }
 
 const POLICY_MESSAGES: Record<FacebookMessagingReason, string> = {
+  FACEBOOK_THREAD_CONTROL_REQUIRED: 'Automated replies require verified Messenger thread control',
   FACEBOOK_HUMAN_AGENT_DISABLED: 'Human Agent replies are disabled',
   FACEBOOK_HUMAN_AGENT_PERMISSION_REQUIRED: 'Human Agent access is not verified for this environment',
   FACEBOOK_HUMAN_AGENT_NOT_ELIGIBLE: 'This reply is not an eligible manual customer-support message',

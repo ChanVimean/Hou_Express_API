@@ -1,7 +1,8 @@
-import { BadRequestException, Controller, Get, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, Get, Logger, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
+import { CurrentUser } from '../../../common/decorators/current-user.decorator.js';
 import { ConfigService } from '@nestjs/config';
+import { logConnectFailure } from '../facebook-connect-diagnostics.js';
 import { FacebookConnectAuthGuard } from './facebook-connect-auth.guard.js';
 import { FacebookOAuthService, OAUTH_STATE_TTL } from './facebook-oauth.service.js';
 
@@ -10,6 +11,8 @@ const stateCookieOptions = { httpOnly: true, sameSite: 'lax', path: '/facebook/p
 
 @Controller('facebook/pages')
 export class FacebookOAuthController {
+  private readonly logger = new Logger(FacebookOAuthController.name);
+
   constructor(
     private readonly oauth: FacebookOAuthService,
     private readonly config: ConfigService,
@@ -36,15 +39,24 @@ export class FacebookOAuthController {
   ) {
     response.clearCookie(STATE_COOKIE, { ...stateCookieOptions, secure: process.env.NODE_ENV === 'production' });
     if (error) {
+      logConnectFailure(this.logger, 'oauth_callback', 'authorization_denied', null, {
+        code: request.query?.error_code,
+        error_subcode: request.query?.error_subcode,
+        fbtrace_id: request.query?.fbtrace_id,
+      });
       response.redirect(this.successUrl('denied'));
       return;
     }
     try {
-      if (!state || state !== request.cookies?.[STATE_COOKIE]) throw new BadRequestException('Invalid Facebook OAuth state');
+      if (!state || state !== request.cookies?.[STATE_COOKIE]) {
+        logConnectFailure(this.logger, 'state_validation', 'missing_or_mismatched_state_cookie');
+        throw new BadRequestException('Invalid Facebook OAuth state');
+      }
       const user = await this.auth.authenticate(request, response);
       const result = await this.oauth.complete(code, state, user.userId);
-      response.redirect(this.successUrl('connected', result));
+      response.redirect(this.successUrl(result.connected > 0 ? 'connected' : 'error', result));
     } catch {
+      logConnectFailure(this.logger, 'oauth_callback', 'callback_failed');
       response.redirect(this.successUrl('error'));
     }
   }

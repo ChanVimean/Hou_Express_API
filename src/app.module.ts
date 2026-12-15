@@ -9,7 +9,7 @@ import { AuthModule } from './modules/auth/auth.module.js';
 import { ChatModule } from './modules/chat/chat.module.js';
 import { ConversationsModule } from './modules/conversations/conversations.module.js';
 import { FacebookPagesModule } from './modules/facebook-pages/facebook-pages.module.js';
-import { assertFacebookHumanAgentEnv } from './modules/facebook/facebook-human-agent.config.js';
+import { assertFacebookHumanAgentEnv } from './modules/facebook/messaging/facebook-human-agent.config.js';
 import { FacebookModule } from './modules/facebook/facebook.module.js';
 import { MembersModule } from './modules/members/members.module.js';
 import { MessagesModule } from './modules/messages/messages.module.js';

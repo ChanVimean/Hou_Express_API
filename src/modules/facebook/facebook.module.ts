@@ -1,24 +1,29 @@
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module.js';
-import { FacebookConnectAuthGuard } from './facebook-connect-auth.guard.js';
-import { FacebookOAuthController } from './facebook-oauth.controller.js';
-import { FacebookOAuthService } from './facebook-oauth.service.js';
-import { FacebookPageCredentialService } from './facebook-page-credential.service.js';
-import { FacebookProfileService } from './facebook-profile.service.js';
-import { FacebookSendService } from './facebook-send.service.js';
-import { MessagingPolicyService } from './messaging-policy.service.js';
+import { FacebookCommentsModule } from './comments/facebook-comments.module.js';
+import { FacebookMessagingModule } from './messaging/facebook-messaging.module.js';
+import { FacebookOAuthModule } from './oauth/facebook-oauth.module.js';
+import { FacebookPageCredentialsModule } from './pages/facebook-page-credentials.module.js';
+import { FacebookPostsModule } from './posts/facebook-posts.module.js';
+import { FacebookProfileModule } from './profile/facebook-profile.module.js';
 
 @Module({
-  imports: [AuthModule],
-  controllers: [FacebookOAuthController],
-  providers: [
-    FacebookConnectAuthGuard,
-    FacebookProfileService,
-    FacebookSendService,
-    MessagingPolicyService,
-    FacebookPageCredentialService,
-    FacebookOAuthService,
+  imports: [
+    AuthModule,
+    FacebookCommentsModule,
+    FacebookOAuthModule,
+    FacebookPageCredentialsModule,
+    FacebookPostsModule,
+    FacebookMessagingModule,
+    FacebookProfileModule,
   ],
-  exports: [AuthModule, FacebookProfileService, FacebookSendService, MessagingPolicyService, FacebookPageCredentialService, FacebookConnectAuthGuard],
+  exports: [
+    AuthModule,
+    FacebookCommentsModule,
+    FacebookOAuthModule,
+    FacebookPageCredentialsModule,
+    FacebookMessagingModule,
+    FacebookProfileModule,
+  ],
 })
 export class FacebookModule {}

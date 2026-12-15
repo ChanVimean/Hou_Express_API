@@ -2,10 +2,10 @@ import { MessagesService } from './messages.service.js';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { vi } from 'vitest';
 import { ConfigService } from '@nestjs/config';
-import { FacebookPageCredentialService } from '../facebook/facebook-page-credential.service.js';
-import { FacebookSendService } from '../facebook/facebook-send.service.js';
-import { encryptPageToken } from '../facebook/facebook-token-crypto.js';
-import { MessagingPolicyService } from '../facebook/messaging-policy.service.js';
+import { FacebookPageCredentialService } from '../facebook/pages/facebook-page-credential.service.js';
+import { FacebookSendService } from '../facebook/messaging/facebook-send.service.js';
+import { encryptPageToken } from '../facebook/pages/facebook-token-crypto.js';
+import { MessagingPolicyService } from '../facebook/messaging/messaging-policy.service.js';
 
 describe('MessagesService', () => {
   const companyPage = { id: 'page-1', metaPageId: 'meta-page-1', isActive: true, merchantId: null, connectionStatus: 'APPROVED' };
@@ -123,12 +123,13 @@ describe('MessagesService', () => {
     await expect(service.sendMessage('conversation-1', { text: 'Reply' }, 'agent-a')).resolves.toEqual(createdMessage);
   });
 
-  it.each(['PENDING', 'REJECTED'])('ignores incoming text and attachments for a %s merchant Page', async (connectionStatus) => {
+  it.each(['PENDING', 'REJECTED', 'APPROVED'])('ignores incoming text and attachments for an inactive %s merchant Page', async (connectionStatus) => {
     const page = { merchantId: 'agent-a', connectionStatus, isActive: false };
     const { service, prisma, tx, gateway } = makeService('agent-a', { page });
     prisma.facebookPage.findUnique.mockResolvedValue(page);
-    const message = { metaPageId: 'meta-page-1', customerPsid: 'customer-1', metaMessageId: 'mid.1', sentAt: new Date() };
+    const message = { channel: 'messaging' as const, metaPageId: 'meta-page-1', customerPsid: 'customer-1', metaMessageId: 'mid.1', sentAt: new Date() };
     await expect(service.saveIncomingMessage({ ...message, text: 'Hello' })).resolves.toEqual({ status: 'IGNORED' });
+    await expect(service.saveIncomingMessage({ ...message, channel: 'standby', text: 'Hello' })).resolves.toEqual({ status: 'IGNORED' });
     await expect(service.saveIncomingMessage({ ...message, attachments: [{ type: 'image', payload: { url: 'https://example.invalid' } }] })).resolves.toEqual({ status: 'IGNORED' });
     expect(tx.message.create).not.toHaveBeenCalled();
     expect(gateway.emitNewMessage).not.toHaveBeenCalled();

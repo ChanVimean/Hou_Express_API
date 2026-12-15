@@ -10,13 +10,13 @@ import {
   GatewayTimeoutException,
 } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service.js';
-import { FacebookProfileService } from '../facebook/facebook-profile.service.js';
-import { canAccessPage, isPageChatEnabled, pageAccessSelect } from '../facebook/facebook-page-access.js';
+import { FacebookProfileService } from '../facebook/profile/facebook-profile.service.js';
+import { canAccessPage, isPageChatEnabled, pageAccessSelect } from '../facebook/pages/facebook-page-access.js';
 import { IncomingMessage } from './types/incoming-message.type.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { ChatGateway } from '../chat/chat.gateway.js';
-import { FacebookRequestAbortedError, FacebookSendService } from '../facebook/facebook-send.service.js';
-import { MessagingPolicyService } from '../facebook/messaging-policy.service.js';
+import { FacebookRequestAbortedError, FacebookSendService } from '../facebook/messaging/facebook-send.service.js';
+import { MessagingPolicyService } from '../facebook/messaging/messaging-policy.service.js';
 import { SendMessageDto } from './dto/send-message.dto.js';
 import { randomUUID } from 'node:crypto';
 import { ImageStorageService, StoredImage, UploadedImageFile } from './image-storage.service.js';
@@ -592,6 +592,7 @@ export class MessagesService {
         if (result.status === 'SAVED') {
           this.logger.debug(JSON.stringify({
             event: 'facebook.messaging_policy.customer_message_received',
+            channel: data.channel,
             conversationId: result.conversationId,
             sentAt: data.sentAt.toISOString(),
           }));
@@ -601,6 +602,7 @@ export class MessagesService {
               pageId: result.pageId,
               conversationId: result.conversationId,
               messageId: result.message.id,
+              channel: data.channel,
             });
             await this.chatGetway.emitConversationUpdated({
               pageId: result.pageId,
