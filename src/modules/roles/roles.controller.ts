@@ -11,20 +11,23 @@ import {
 } from '@nestjs/common';
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
+import { RolesService } from './roles.service.js';
+
 import { CreateRoleDto } from './dto/create-role.dto.js';
 import { UpdateRolePermissionsDto } from './dto/update-role-permissions.dto.js';
 import { UpdateRoleSidebarMenusDto } from './dto/update-role-sidebar-menus.dto.js';
 import { UpdateRoleDto } from './dto/update-role.dto.js';
-import { RolesService } from './roles.service.js';
 
 @Controller('roles')
 @UseGuards(JwtAuthGuard)
 export class RolesController {
   constructor(private readonly rolesService: RolesService) {}
 
+  // ===================== ROLE CRUD =====================
+
   @Post()
-  create(@Body() createRoleDto: CreateRoleDto) {
-    return this.rolesService.create(createRoleDto);
+  create(@Body() dto: CreateRoleDto) {
+    return this.rolesService.create(dto);
   }
 
   @Get()
@@ -36,6 +39,13 @@ export class RolesController {
   findAllPermissions() {
     return this.rolesService.findAllPermissions();
   }
+
+  @Get('sidebar-menus')
+  findAllSidebarMenus() {
+    return this.rolesService.findAllSidebarMenus();
+  }
+
+  // ===================== ROLE PERMISSIONS =====================
 
   @Get(':roleId/permissions')
   findRolePermissions(@Param('roleId', new ParseUUIDPipe()) roleId: string) {
@@ -50,28 +60,7 @@ export class RolesController {
     return this.rolesService.updateRolePermissions(roleId, dto);
   }
 
-  @Get(':id')
-  findOne(@Param('id', new ParseUUIDPipe()) id: string) {
-    return this.rolesService.findOne(id);
-  }
-
-  @Put(':id')
-  update(
-    @Param('id', new ParseUUIDPipe()) id: string,
-    @Body() updateRoleDto: UpdateRoleDto,
-  ) {
-    return this.rolesService.update(id, updateRoleDto);
-  }
-
-  @Delete(':id')
-  remove(@Param('id', new ParseUUIDPipe()) id: string) {
-    return this.rolesService.remove(id);
-  }
-
-  @Get('sidebar-menus')
-  findAllSidebarMenus() {
-    return this.rolesService.findAllSidebarMenus();
-  }
+  // ===================== ROLE SIDEBAR MENUS =====================
 
   @Get(':roleId/sidebar-menus')
   findRoleSidebarMenus(@Param('roleId', new ParseUUIDPipe()) roleId: string) {
@@ -84,5 +73,26 @@ export class RolesController {
     @Body() dto: UpdateRoleSidebarMenusDto,
   ) {
     return this.rolesService.updateRoleSidebarMenus(roleId, dto);
+  }
+
+  // ===================== ROLE UPDATE / DELETE =====================
+
+  @Put(':id')
+  update(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: UpdateRoleDto,
+  ) {
+    return this.rolesService.update(id, dto);
+  }
+
+  @Delete(':id')
+  remove(@Param('id', new ParseUUIDPipe()) id: string) {
+    return this.rolesService.remove(id);
+  }
+
+  // Keep dynamic GET route last
+  @Get(':id')
+  findOne(@Param('id', new ParseUUIDPipe()) id: string) {
+    return this.rolesService.findOne(id);
   }
 }

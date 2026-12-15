@@ -2,8 +2,9 @@ import { PrismaMariaDb } from '@prisma/adapter-mariadb';
 import 'dotenv/config';
 import { PrismaClient } from '../../src/generated/prisma/client.js';
 import { seedCeoPermissions } from './ceo-permissions.seed.js';
-import { seedFacebookPages } from './page.seeder.js';
 import { seedPermissions } from './permission.seeder.js';
+import { seedCeoSidebarMenus } from './seed-ceo-sidebar-menus.js';
+import { seedSidebarMenus } from './sidebar-menu.seeder.js';
 import { seedTicketCategories } from './ticket-category.seeder.js';
 import { seedTickets } from './ticket.seeder.js';
 import { seedUsers } from './user.seeder.js';
@@ -18,15 +19,22 @@ async function seeder() {
   /**
     @SEED
   */
-  // ! 1. Seed permissions first
+  // 1. Seed permissions
   await seedPermissions(prisma);
 
-  // ! 2. Existing seeders must establish roles before template assignments.
+  // 2. Create roles and users
   await seedUsers(prisma);
-  await seedCeoPermissions(prisma);
-  seedCeoPermissions(prisma);
 
-  await seedFacebookPages(prisma);
+  // 3. Seed sidebar menu records
+  await seedSidebarMenus(prisma);
+
+  // 4. Assign all permissions to CEO
+  await seedCeoPermissions(prisma);
+
+  // 5. Assign all sidebar menus to CEO
+  await seedCeoSidebarMenus(prisma);
+
+  // 6. Other seeders
   await seedTicketCategories(prisma);
   await seedTickets(prisma);
 

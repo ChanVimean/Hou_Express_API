@@ -115,7 +115,12 @@ export async function seedPermissions(prisma: PrismaClient) {
       },
     });
 
-    console.table(seededPermissions);
+    console.table(
+      seededPermissions.map((permission) => ({
+        ...permission,
+        id: `${permission.id.slice(0, 8)}...`,
+      })),
+    );
 
     console.info(
       `✅ Permission seeding completed. Total: ${seededPermissions.length}\n`,
