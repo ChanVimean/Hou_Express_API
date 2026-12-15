@@ -88,10 +88,10 @@ const sidebarGroups = [
     ],
   },
   {
-    key: 'settings',
-    label: 'SETTINGS',
+    key: 'facebook',
+    label: 'FACEBOOK',
     sortOrder: 9,
-    items: [{ key: 'general-settings', label: 'General', sortOrder: 1 }],
+    items: [{ key: 'facebook-pages', label: 'Facebook Pages', sortOrder: 1 }],
   },
   {
     key: 'access-reliability',
