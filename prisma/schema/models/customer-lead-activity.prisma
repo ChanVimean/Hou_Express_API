@@ -1,0 +1,18 @@
+model CustomerLeadActivity {
+  id String @id @default(uuid()) @db.Char(36)
+
+  customerLeadId String       @map("customer_lead_id") @db.Char(36)
+  customerLead   CustomerLead @relation(fields: [customerLeadId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  description String @db.VarChar(500)
+  type        String @default("NOTE") @db.VarChar(30)
+
+  createdById String @map("created_by_id") @db.Char(36)
+  createdBy   User   @relation("LeadActivityCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamp(0)
+
+  @@index([customerLeadId, createdAt])
+  @@index([createdById])
+  @@map("customer_lead_activities")
+}
