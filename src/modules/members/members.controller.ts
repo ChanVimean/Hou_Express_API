@@ -12,6 +12,7 @@ import {
 } from '@nestjs/common';
 
 import { UserRoles } from '../../common/constants/role.constants.js';
+import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import { Roles } from '../../common/decorators/role.decorator.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../../common/guards/role.guard.js';
@@ -34,8 +35,8 @@ export class MembersController {
   constructor(private readonly membersService: MembersService) {}
 
   @Post('/new')
-  create(@Body() createMemberDto: CreateMemberDto) {
-    return this.membersService.create(createMemberDto);
+  create(@Body() createMemberDto: CreateMemberDto, @CurrentUser() user: { userId: string }) {
+    return this.membersService.create(createMemberDto, user.userId);
   }
 
   @Get()
@@ -52,20 +53,22 @@ export class MembersController {
   update(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() updateMemberDto: UpdateMemberDto,
+    @CurrentUser() user: { userId: string },
   ) {
-    return this.membersService.update(id, updateMemberDto);
+    return this.membersService.update(id, updateMemberDto, user.userId);
   }
 
   @Patch(':id/status')
   updateStatus(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateMemberStatusDto,
+    @CurrentUser() user: { userId: string },
   ) {
-    return this.membersService.updateStatus(id, dto);
+    return this.membersService.updateStatus(id, dto, user.userId);
   }
 
   @Delete(':id')
-  remove(@Param('id', new ParseUUIDPipe()) id: string) {
-    return this.membersService.remove(id);
+  remove(@Param('id', new ParseUUIDPipe()) id: string, @CurrentUser() user: { userId: string }) {
+    return this.membersService.remove(id, user.userId);
   }
 }

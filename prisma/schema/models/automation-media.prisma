@@ -1,0 +1,15 @@
+model AutomationMedia {
+  id          String   @id @default(cuid())
+  pageId      String?
+  storageId   String   @db.Char(36)
+  mediaType   String   @db.VarChar(8)
+  mimeType    String   @db.VarChar(100)
+  name        String   @db.VarChar(150)
+  size        Int      @db.UnsignedInt
+  createdAt   DateTime @default(now())
+
+  page FacebookPage? @relation(fields: [pageId], references: [id], onDelete: SetNull)
+
+  @@index([pageId])
+  @@map("automation_media")
+}

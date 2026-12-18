@@ -4,6 +4,7 @@ import {
   Controller,
   Get,
   Headers,
+  HttpCode,
   Param,
   Post,
   UploadedFiles,
@@ -14,6 +15,7 @@ import { AnyFilesInterceptor } from '@nestjs/platform-express';
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import { SendMessageDto } from './dto/send-message.dto.js';
 import { MessagesService } from './messages.service.js';
+import { AgentClaimService } from './agent-claim.service.js';
 import { SendAttachmentsDto } from './dto/send-attachments.dto.js';
 import {
   MAX_IMAGE_BYTES,
@@ -32,7 +34,47 @@ export class MessagesController {
     private readonly messagesService: MessagesService,
     private readonly uploads: UploadOperationService,
     private readonly mediaUploads: MediaUploadsService,
+    private readonly claims: AgentClaimService,
   ) {}
+
+  @Post(':conversationId/claim')
+  @HttpCode(200)
+  @UseGuards(JwtAuthGuard)
+  claim(
+    @Param('conversationId') conversationId: string,
+    @CurrentUser() user: { userId: string },
+  ) {
+    return this.claims.claim(conversationId, user.userId);
+  }
+
+  @Get(':conversationId/automation')
+  @UseGuards(JwtAuthGuard)
+  getConversationAutomation(
+    @Param('conversationId') conversationId: string,
+    @CurrentUser() user: { userId: string },
+  ) {
+    return this.messagesService.getConversationAutomation(conversationId, user.userId);
+  }
+
+  @Post(':conversationId/automation/pause')
+  @HttpCode(200)
+  @UseGuards(JwtAuthGuard)
+  pauseConversationAutomation(
+    @Param('conversationId') conversationId: string,
+    @CurrentUser() user: { userId: string },
+  ) {
+    return this.messagesService.setConversationAutomationPaused(conversationId, user.userId, true);
+  }
+
+  @Post(':conversationId/automation/resume')
+  @HttpCode(200)
+  @UseGuards(JwtAuthGuard)
+  resumeConversationAutomation(
+    @Param('conversationId') conversationId: string,
+    @CurrentUser() user: { userId: string },
+  ) {
+    return this.messagesService.setConversationAutomationPaused(conversationId, user.userId, false);
+  }
 
   @Post(':conversationId/messages')
   @UseGuards(JwtAuthGuard)

@@ -41,7 +41,7 @@ export class AttachmentsService {
         metaMessageId: true,
         conversationId: true,
         attachments: true,
-        conversation: { select: { page: { select: { metaPageId: true } } } },
+        conversation: { select: { pageId: true, page: { select: { metaPageId: true } } } },
       },
     });
 
@@ -74,8 +74,18 @@ export class AttachmentsService {
     const type = this.attachmentType(attachment);
 
     if (url === `/api/v1/attachments/${attachmentId}/download`) {
+      const metadata = attachment.payload;
+      const mediaId = metadata && typeof metadata === 'object' && !Array.isArray(metadata)
+        ? metadata.automationMediaId : undefined;
+      const media = typeof mediaId === 'string'
+        ? await this.prisma.automationMedia.findFirst({
+            where: { id: mediaId, pageId: message.conversation.pageId },
+            select: { storageId: true },
+          })
+        : undefined;
+      if (media === null) throw new GoneException('Attachment file is no longer available');
       const local = mimeType
-        ? await this.imageStorage.open(attachmentId, mimeType, name)
+        ? await this.imageStorage.open(media?.storageId ?? attachmentId, mimeType, name)
         : null;
       if (!local) throw new GoneException('Attachment file is no longer available');
       return this.streamLocal(local, name, range);

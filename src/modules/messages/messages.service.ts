@@ -7,19 +7,36 @@ import {
   InternalServerErrorException,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
   GatewayTimeoutException,
 } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service.js';
 import { FacebookProfileService } from '../facebook/profile/facebook-profile.service.js';
-import { canAccessPage, isPageChatEnabled, pageAccessSelect } from '../facebook/pages/facebook-page-access.js';
+import {
+  canAccessPage,
+  isPageChatEnabled,
+  pageAccessSelect,
+} from '../facebook/pages/facebook-page-access.js';
 import { IncomingMessage } from './types/incoming-message.type.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { ChatGateway } from '../chat/chat.gateway.js';
-import { FacebookRequestAbortedError, FacebookSendService } from '../facebook/messaging/facebook-send.service.js';
+import {
+  FacebookRequestAbortedError,
+  FacebookSendService,
+} from '../facebook/messaging/facebook-send.service.js';
 import { MessagingPolicyService } from '../facebook/messaging/messaging-policy.service.js';
 import { SendMessageDto } from './dto/send-message.dto.js';
-import { randomUUID } from 'node:crypto';
-import { ImageStorageService, StoredImage, UploadedImageFile } from './image-storage.service.js';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  AutomationExecutionService,
+  type IntakeResult,
+} from '../automation/execution/automation-execution.service.js';
+import { MessengerAutomationScope } from '../automation/execution/messenger-automation-live.service.js';
+import {
+  ImageStorageService,
+  StoredImage,
+  UploadedImageFile,
+} from './image-storage.service.js';
 import { SendAttachmentsDto } from './dto/send-attachments.dto.js';
 import { UploadOperationService } from './upload-operation.service.js';
 import { uploadDiagnostic } from './upload-diagnostic.js';
@@ -28,10 +45,12 @@ import { agentCanReplyInInbox } from './inbox-reply-permission.js';
 import { fetchTrustedFacebookMedia } from './trusted-facebook-media.js';
 import type { AttachmentType } from './image-storage.service.js';
 
+class MessengerAutomationIntakeError extends Error {}
+
 @Injectable()
 export class MessagesService {
- private readonly logger = new Logger(MessagesService.name);
- constructor(
+  private readonly logger = new Logger(MessagesService.name);
+  constructor(
     private readonly prisma: PrismaService,
     private readonly chatGetway: ChatGateway,
     private readonly facebookProfile: FacebookProfileService,
@@ -39,19 +58,23 @@ export class MessagesService {
     private readonly imageStorage: ImageStorageService,
     private readonly uploadOperations: UploadOperationService,
     private readonly messagingPolicy: MessagingPolicyService,
+    private readonly automation?: AutomationExecutionService,
+    private readonly automationScope?: MessengerAutomationScope,
   ) {}
 
   async getAuthorizedConversation(
     conversationId: string,
     agentId: string,
-    options: { allowClosed?: boolean } = {},
+    options: { allowClosed?: boolean; db?: Prisma.TransactionClient } = {},
   ) {
     if (typeof agentId !== 'string' || !agentId.trim()) {
       throw new ForbiddenException('Active agent account is required');
     }
-    const agent = await this.prisma.user.findUnique({
+    const db = options.db ?? this.prisma;
+    const agent = await db.user.findUnique({
       where: { id: agentId },
       select: {
+        name: true,
         id: true,
         status: true,
         role: {
@@ -67,20 +90,27 @@ export class MessagesService {
       throw new ForbiddenException('Active agent account is required');
     }
 
-    const conversation = await this.prisma.conversation.findUnique({
+    const conversation = await db.conversation.findUnique({
       where: { id: conversationId },
       include: { page: true },
     });
-    if (!conversation || !canAccessPage({ id: agent.id, role: agent.role.name }, conversation.page)) {
+    if (
+      !conversation ||
+      !canAccessPage({ id: agent.id, role: agent.role.name }, conversation.page)
+    ) {
       throw new NotFoundException('Conversation not found');
     }
     if (!options.allowClosed && conversation.status === 'CLOSED') {
       throw new ConflictException('Cannot reply to a closed conversation');
     }
 
-    const permissionSlugs = agent.role.permissions.map(({ permission }) => permission.slug);
+    const permissionSlugs = agent.role.permissions.map(
+      ({ permission }) => permission.slug,
+    );
     if (!agentCanReplyInInbox(permissionSlugs)) {
-      throw new ForbiddenException('You do not have permission to send messages in this inbox');
+      throw new ForbiddenException(
+        'You do not have permission to send messages in this inbox',
+      );
     }
 
     return { agent, conversation };
@@ -159,8 +189,15 @@ export class MessagesService {
         const existing = await this.prisma.message.findUnique({
           where: { metaMessageId: facebookResult.message_id },
           select: {
-            id: true, conversationId: true, metaMessageId: true, senderType: true,
-            senderId: true, agentId: true, text: true, attachments: true, sentAt: true,
+            id: true,
+            conversationId: true,
+            metaMessageId: true,
+            senderType: true,
+            senderId: true,
+            agentId: true,
+            text: true,
+            attachments: true,
+            sentAt: true,
             agent: { select: { id: true, name: true } },
           },
         });
@@ -203,37 +240,68 @@ export class MessagesService {
       agentId,
     );
     const operation = uploadId
-      ? this.uploadOperations.register(uploadId, agent.id, conversation.id, conversation.pageId)
+      ? this.uploadOperations.register(
+          uploadId,
+          agent.id,
+          conversation.id,
+          conversation.pageId,
+        )
       : undefined;
     const operationId = operation?.uploadId;
     const signal = operation?.controller.signal;
-    let uploadMessaging: Awaited<ReturnType<MessagesService['manualMessaging']>>;
+    let uploadMessaging: Awaited<
+      ReturnType<MessagesService['manualMessaging']>
+    >;
     try {
       uploadMessaging = await this.manualMessaging(conversation.id, agent.id);
     } catch (error) {
       if (operationId) {
-        this.uploadOperations.complete(operationId, signal?.aborted ? 'CANCELLED' : 'FAILED', {
-          successful: 0,
-          notAttempted: files.length,
-          error: this.errorMessage(error),
-        });
+        this.uploadOperations.complete(
+          operationId,
+          signal?.aborted ? 'CANCELLED' : 'FAILED',
+          {
+            successful: 0,
+            notAttempted: files.length,
+            error: this.errorMessage(error),
+          },
+        );
       }
       throw error;
     }
-    uploadDiagnostic(operationId, 'messages.start', { conversationId, fileCount: files.length, type: dto.type, aborted: signal?.aborted ?? false });
+    uploadDiagnostic(operationId, 'messages.start', {
+      conversationId,
+      fileCount: files.length,
+      type: dto.type,
+      aborted: signal?.aborted ?? false,
+    });
     if (operationId) this.uploadOperations.beginStage(operationId, 'UPLOADING');
 
     let images: StoredImage[];
     try {
-      images = await this.imageStorage.storeAll(files, dto.type, signal, operationId);
-      uploadDiagnostic(operationId, 'messages.storage.completed', { storedCount: images.length, aborted: signal?.aborted ?? false });
+      images = await this.imageStorage.storeAll(
+        files,
+        dto.type,
+        signal,
+        operationId,
+      );
+      uploadDiagnostic(operationId, 'messages.storage.completed', {
+        storedCount: images.length,
+        aborted: signal?.aborted ?? false,
+      });
     } catch (error) {
-      uploadDiagnostic(operationId, 'messages.storage.failed', { aborted: signal?.aborted ?? false, error: this.errorMessage(error) });
+      uploadDiagnostic(operationId, 'messages.storage.failed', {
+        aborted: signal?.aborted ?? false,
+        error: this.errorMessage(error),
+      });
       if (operationId) {
         this.uploadOperations.complete(
           operationId,
           signal?.aborted ? 'CANCELLED' : 'FAILED',
-          { successful: 0, notAttempted: files.length, error: this.errorMessage(error) },
+          {
+            successful: 0,
+            notAttempted: files.length,
+            error: this.errorMessage(error),
+          },
         );
       }
       throw error;
@@ -242,12 +310,25 @@ export class MessagesService {
     const uploads: Array<{ image: StoredImage; metaAttachmentId: string }> = [];
     try {
       for (const image of images) {
-        uploadDiagnostic(operationId, 'messages.attachment_loop.before', { index: uploads.length, total: images.length, aborted: signal?.aborted ?? false });
+        uploadDiagnostic(operationId, 'messages.attachment_loop.before', {
+          index: uploads.length,
+          total: images.length,
+          aborted: signal?.aborted ?? false,
+        });
         if (operationId) this.uploadOperations.assertActive(operationId);
-        uploadDiagnostic(operationId, 'messages.meta_attachment.started', { index: uploads.length, aborted: signal?.aborted ?? false });
-        const facebookAudio = dto.type === 'audio'
-          ? await prepareAudioForFacebookUpload(image.buffer, image.mimeType, image.fileName, operationId)
-          : null;
+        uploadDiagnostic(operationId, 'messages.meta_attachment.started', {
+          index: uploads.length,
+          aborted: signal?.aborted ?? false,
+        });
+        const facebookAudio =
+          dto.type === 'audio'
+            ? await prepareAudioForFacebookUpload(
+                image.buffer,
+                image.mimeType,
+                image.fileName,
+                operationId,
+              )
+            : null;
         if (facebookAudio?.diagnostics) {
           uploadDiagnostic(operationId, 'messages.audio.before_meta_upload', {
             index: uploads.length,
@@ -276,53 +357,95 @@ export class MessagesService {
         if (operationId) this.uploadOperations.assertActive(operationId);
       }
     } catch (error) {
-      uploadDiagnostic(operationId, 'messages.attachment_loop.failed', { completed: uploads.length, aborted: signal?.aborted ?? false, error: this.errorMessage(error) });
+      uploadDiagnostic(operationId, 'messages.attachment_loop.failed', {
+        completed: uploads.length,
+        aborted: signal?.aborted ?? false,
+        error: this.errorMessage(error),
+      });
       await this.imageStorage.removeAll(images);
       if (operationId) {
         this.uploadOperations.complete(
           operationId,
           signal?.aborted ? 'CANCELLED' : 'FAILED',
-          { successful: 0, notAttempted: files.length, error: this.errorMessage(error) },
+          {
+            successful: 0,
+            notAttempted: files.length,
+            error: this.errorMessage(error),
+          },
         );
       }
       throw error;
     }
 
-    const savedMessages: Awaited<ReturnType<MessagesService['persistOutgoingMessage']>>[] = [];
-    const preview = dto.type === 'file'
-      ? (images.length === 1 ? images[0].originalName : `[${images.length} Files]`)
-      : dto.type === 'video'
-        ? (images.length === 1 ? '[Video]' : `[${images.length} Videos]`)
-        : dto.type === 'audio'
-          ? '[Audio]'
-      : (images.length === 1 ? '[Image]' : `[${images.length} Images]`);
+    const savedMessages: Awaited<
+      ReturnType<MessagesService['persistOutgoingMessage']>
+    >[] = [];
+    const preview =
+      dto.type === 'file'
+        ? images.length === 1
+          ? images[0].originalName
+          : `[${images.length} Files]`
+        : dto.type === 'video'
+          ? images.length === 1
+            ? '[Video]'
+            : `[${images.length} Videos]`
+          : dto.type === 'audio'
+            ? '[Audio]'
+            : images.length === 1
+              ? '[Image]'
+              : `[${images.length} Images]`;
 
     if (dto.type === 'image' && uploads.length > 1) {
       let sent: { message_id: string };
       try {
-        uploadDiagnostic(operationId, 'messages.meta_send.multiple.started', { attachmentCount: uploads.length, aborted: signal?.aborted ?? false });
+        uploadDiagnostic(operationId, 'messages.meta_send.multiple.started', {
+          attachmentCount: uploads.length,
+          aborted: signal?.aborted ?? false,
+        });
         if (operationId) this.uploadOperations.assertActive(operationId);
-        if (operationId) this.uploadOperations.beginStage(operationId, 'SENDING');
+        if (operationId)
+          this.uploadOperations.beginStage(operationId, 'SENDING');
         sent = await this.facebookSend.sendMultipleImages({
           pageMetaId: conversation.page.metaPageId,
           customerPsid: conversation.customerPsid,
-          attachmentIds: uploads.map(({ metaAttachmentId }) => metaAttachmentId),
+          attachmentIds: uploads.map(
+            ({ metaAttachmentId }) => metaAttachmentId,
+          ),
           messaging: await this.manualMessaging(conversation.id, agent.id),
           signal,
           uploadId: operationId,
         });
-        uploadDiagnostic(operationId, 'messages.meta_send.multiple.completed', { messageIdPresent: Boolean(sent.message_id), aborted: signal?.aborted ?? false });
+        uploadDiagnostic(operationId, 'messages.meta_send.multiple.completed', {
+          messageIdPresent: Boolean(sent.message_id),
+          aborted: signal?.aborted ?? false,
+        });
       } catch (error) {
-        uploadDiagnostic(operationId, 'messages.meta_send.multiple.failed', { aborted: signal?.aborted ?? false, error: this.errorMessage(error) });
-        const cancelledBeforeSend = signal?.aborted && !(error instanceof FacebookRequestAbortedError);
-        const uncertain = !cancelledBeforeSend && (this.isUncertainDelivery(error) || error instanceof FacebookRequestAbortedError);
-        if (!uncertain) await this.imageStorage.removeAll(images);
-        if (operationId) this.uploadOperations.complete(operationId, uncertain ? 'UNCERTAIN' : cancelledBeforeSend ? 'CANCELLED' : 'FAILED', {
-          successful: 0,
-          uncertain: uncertain ? 1 : 0,
-          notAttempted: 0,
+        uploadDiagnostic(operationId, 'messages.meta_send.multiple.failed', {
+          aborted: signal?.aborted ?? false,
           error: this.errorMessage(error),
         });
+        const cancelledBeforeSend =
+          signal?.aborted && !(error instanceof FacebookRequestAbortedError);
+        const uncertain =
+          !cancelledBeforeSend &&
+          (this.isUncertainDelivery(error) ||
+            error instanceof FacebookRequestAbortedError);
+        if (!uncertain) await this.imageStorage.removeAll(images);
+        if (operationId)
+          this.uploadOperations.complete(
+            operationId,
+            uncertain
+              ? 'UNCERTAIN'
+              : cancelledBeforeSend
+                ? 'CANCELLED'
+                : 'FAILED',
+            {
+              successful: 0,
+              uncertain: uncertain ? 1 : 0,
+              notAttempted: 0,
+              error: this.errorMessage(error),
+            },
+          );
         throw error;
       }
       let saved: Awaited<ReturnType<MessagesService['persistOutgoingMessage']>>;
@@ -335,109 +458,168 @@ export class MessagesService {
           attachments: uploads.map(({ image }) => ({
             id: image.id,
             type: dto.type,
-            payload: { url: image.url, name: image.originalName, mimeType: image.mimeType, size: image.size },
+            payload: {
+              url: image.url,
+              name: image.originalName,
+              mimeType: image.mimeType,
+              size: image.size,
+            },
           })),
           sentAt: new Date(),
           preview,
         });
       } catch (error) {
-        if (operationId) this.uploadOperations.complete(operationId, 'UNCERTAIN', {
-          successful: 1, notAttempted: 0, messageIds: [sent.message_id], error: this.errorMessage(error),
-        });
+        if (operationId)
+          this.uploadOperations.complete(operationId, 'UNCERTAIN', {
+            successful: 1,
+            notAttempted: 0,
+            messageIds: [sent.message_id],
+            error: this.errorMessage(error),
+          });
         throw error;
       }
       savedMessages.push(saved);
       await this.emitOutgoingMessage(conversation, saved.id);
-    } else for (let index = 0; index < uploads.length; index++) {
-      const upload = uploads[index];
-      uploadDiagnostic(operationId, 'messages.send_loop.iteration', { index, total: uploads.length, aborted: signal?.aborted ?? false });
-      let sent: { message_id: string };
-      try {
-        if (operationId) this.uploadOperations.assertActive(operationId);
-        if (operationId) this.uploadOperations.beginStage(operationId, 'SENDING');
-        uploadDiagnostic(operationId, 'messages.meta_send.single.started', { index, aborted: signal?.aborted ?? false });
-        sent = await this.facebookSend.sendAttachmentMessage({
-          pageMetaId: conversation.page.metaPageId,
-          customerPsid: conversation.customerPsid,
-          attachmentId: upload.metaAttachmentId,
-          type: dto.type,
-          messaging: await this.manualMessaging(conversation.id, agent.id),
-          signal,
-          uploadId: operationId,
-        });
-        uploadDiagnostic(operationId, 'messages.meta_send.single.completed', {
+    } else
+      for (let index = 0; index < uploads.length; index++) {
+        const upload = uploads[index];
+        uploadDiagnostic(operationId, 'messages.send_loop.iteration', {
           index,
-          attachmentType: dto.type,
-          metaAttachmentIdPresent: Boolean(upload.metaAttachmentId),
-          messageIdPresent: Boolean(sent.message_id),
+          total: uploads.length,
           aborted: signal?.aborted ?? false,
         });
-      } catch (error) {
-        uploadDiagnostic(operationId, 'messages.meta_send.single.failed', { index, aborted: signal?.aborted ?? false, error: this.errorMessage(error) });
-        const cancelledBeforeSend = signal?.aborted && !(error instanceof FacebookRequestAbortedError);
-        const uncertain = !cancelledBeforeSend && (this.isUncertainDelivery(error) || error instanceof FacebookRequestAbortedError);
-        await this.imageStorage.removeAll(images.slice(uncertain ? index + 1 : index));
-        const finalStage = uncertain ? 'UNCERTAIN' : savedMessages.length ? 'PARTIAL_SUCCESS' : signal?.aborted ? 'CANCELLED' : 'FAILED';
-        if (operationId) this.uploadOperations.complete(operationId, finalStage, {
-          successful: savedMessages.length,
-          uncertain: uncertain ? 1 : 0,
-          notAttempted: uploads.length - index - (uncertain ? 1 : 0),
-          messageIds: savedMessages.map((message) => message.metaMessageId),
-          error: this.errorMessage(error),
-        });
-        if (!savedMessages.length && !signal?.aborted) throw error;
-        return {
-          status: finalStage,
-          messages: savedMessages,
-          delivery: {
-            successful: savedMessages.length,
-            failed: [{
-              index,
-              status: uncertain ? 'UNCERTAIN' : signal?.aborted ? 'CANCELLED' : 'FAILED',
-              message: uncertain
-                ? 'Delivery could not be confirmed; do not retry automatically'
-                : signal?.aborted ? 'Upload was cancelled' : 'Facebook rejected this attachment',
-            }],
-            notAttempted: uploads.length - index - (uncertain ? 1 : 0),
-          },
-        };
-      }
-
-      const sentAt = new Date();
-      let saved: Awaited<ReturnType<MessagesService['persistOutgoingMessage']>>;
-      try {
-        saved = await this.persistOutgoingMessage({
-          conversation,
-          agentId: agent.id,
-          metaMessageId: sent.message_id,
-          text: null,
-          attachments: [{
-            id: upload.image.id,
+        let sent: { message_id: string };
+        try {
+          if (operationId) this.uploadOperations.assertActive(operationId);
+          if (operationId)
+            this.uploadOperations.beginStage(operationId, 'SENDING');
+          uploadDiagnostic(operationId, 'messages.meta_send.single.started', {
+            index,
+            aborted: signal?.aborted ?? false,
+          });
+          sent = await this.facebookSend.sendAttachmentMessage({
+            pageMetaId: conversation.page.metaPageId,
+            customerPsid: conversation.customerPsid,
+            attachmentId: upload.metaAttachmentId,
             type: dto.type,
-            payload: { url: upload.image.url, name: upload.image.originalName, mimeType: upload.image.mimeType, size: upload.image.size },
-          }],
-          sentAt,
-          preview,
-        });
-      } catch (error) {
-        if (operationId) this.uploadOperations.complete(operationId, 'UNCERTAIN', {
-          successful: savedMessages.length + 1,
-          notAttempted: uploads.length - index - 1,
-          messageIds: [...savedMessages.map((message) => message.metaMessageId), sent.message_id],
-          error: this.errorMessage(error),
-        });
-        throw error;
+            messaging: await this.manualMessaging(conversation.id, agent.id),
+            signal,
+            uploadId: operationId,
+          });
+          uploadDiagnostic(operationId, 'messages.meta_send.single.completed', {
+            index,
+            attachmentType: dto.type,
+            metaAttachmentIdPresent: Boolean(upload.metaAttachmentId),
+            messageIdPresent: Boolean(sent.message_id),
+            aborted: signal?.aborted ?? false,
+          });
+        } catch (error) {
+          uploadDiagnostic(operationId, 'messages.meta_send.single.failed', {
+            index,
+            aborted: signal?.aborted ?? false,
+            error: this.errorMessage(error),
+          });
+          const cancelledBeforeSend =
+            signal?.aborted && !(error instanceof FacebookRequestAbortedError);
+          const uncertain =
+            !cancelledBeforeSend &&
+            (this.isUncertainDelivery(error) ||
+              error instanceof FacebookRequestAbortedError);
+          await this.imageStorage.removeAll(
+            images.slice(uncertain ? index + 1 : index),
+          );
+          const finalStage = uncertain
+            ? 'UNCERTAIN'
+            : savedMessages.length
+              ? 'PARTIAL_SUCCESS'
+              : signal?.aborted
+                ? 'CANCELLED'
+                : 'FAILED';
+          if (operationId)
+            this.uploadOperations.complete(operationId, finalStage, {
+              successful: savedMessages.length,
+              uncertain: uncertain ? 1 : 0,
+              notAttempted: uploads.length - index - (uncertain ? 1 : 0),
+              messageIds: savedMessages.map((message) => message.metaMessageId),
+              error: this.errorMessage(error),
+            });
+          if (!savedMessages.length && !signal?.aborted) throw error;
+          return {
+            status: finalStage,
+            messages: savedMessages,
+            delivery: {
+              successful: savedMessages.length,
+              failed: [
+                {
+                  index,
+                  status: uncertain
+                    ? 'UNCERTAIN'
+                    : signal?.aborted
+                      ? 'CANCELLED'
+                      : 'FAILED',
+                  message: uncertain
+                    ? 'Delivery could not be confirmed; do not retry automatically'
+                    : signal?.aborted
+                      ? 'Upload was cancelled'
+                      : 'Facebook rejected this attachment',
+                },
+              ],
+              notAttempted: uploads.length - index - (uncertain ? 1 : 0),
+            },
+          };
+        }
+
+        const sentAt = new Date();
+        let saved: Awaited<
+          ReturnType<MessagesService['persistOutgoingMessage']>
+        >;
+        try {
+          saved = await this.persistOutgoingMessage({
+            conversation,
+            agentId: agent.id,
+            metaMessageId: sent.message_id,
+            text: null,
+            attachments: [
+              {
+                id: upload.image.id,
+                type: dto.type,
+                payload: {
+                  url: upload.image.url,
+                  name: upload.image.originalName,
+                  mimeType: upload.image.mimeType,
+                  size: upload.image.size,
+                },
+              },
+            ],
+            sentAt,
+            preview,
+          });
+        } catch (error) {
+          if (operationId)
+            this.uploadOperations.complete(operationId, 'UNCERTAIN', {
+              successful: savedMessages.length + 1,
+              notAttempted: uploads.length - index - 1,
+              messageIds: [
+                ...savedMessages.map((message) => message.metaMessageId),
+                sent.message_id,
+              ],
+              error: this.errorMessage(error),
+            });
+          throw error;
+        }
+        savedMessages.push(saved);
+        await this.emitOutgoingMessage(conversation, saved.id);
       }
-      savedMessages.push(saved);
-      await this.emitOutgoingMessage(conversation, saved.id);
-    }
 
     if (dto.text) {
       let confirmedCaptionId: string | undefined;
       try {
-        uploadDiagnostic(operationId, 'messages.caption.started', { aborted: signal?.aborted ?? false });
+        uploadDiagnostic(operationId, 'messages.caption.started', {
+          aborted: signal?.aborted ?? false,
+        });
         if (operationId) this.uploadOperations.assertActive(operationId);
-        if (operationId) this.uploadOperations.beginStage(operationId, 'SENDING');
+        if (operationId)
+          this.uploadOperations.beginStage(operationId, 'SENDING');
         const captionResult = await this.facebookSend.sendMessage({
           pageMetaId: conversation.page.metaPageId,
           customerPsid: conversation.customerPsid,
@@ -446,7 +628,10 @@ export class MessagesService {
           signal,
           uploadId: operationId,
         });
-        uploadDiagnostic(operationId, 'messages.caption.completed', { messageIdPresent: Boolean(captionResult.message_id), aborted: signal?.aborted ?? false });
+        uploadDiagnostic(operationId, 'messages.caption.completed', {
+          messageIdPresent: Boolean(captionResult.message_id),
+          aborted: signal?.aborted ?? false,
+        });
         confirmedCaptionId = captionResult.message_id;
         const caption = await this.persistOutgoingMessage({
           conversation,
@@ -460,44 +645,68 @@ export class MessagesService {
         savedMessages.push(caption);
         await this.emitOutgoingMessage(conversation, caption.id);
       } catch (error) {
-        const uncertain = Boolean(confirmedCaptionId) || this.isUncertainDelivery(error) || error instanceof FacebookRequestAbortedError;
-        if (operationId) this.uploadOperations.complete(operationId, uncertain ? 'UNCERTAIN' : 'PARTIAL_SUCCESS', {
-          successful: savedMessages.length,
-          uncertain: uncertain ? 1 : 0,
-          notAttempted: 0,
-          messageIds: [...savedMessages.map((message) => message.metaMessageId), ...(confirmedCaptionId ? [confirmedCaptionId] : [])],
-          error: this.errorMessage(error),
-        });
+        const uncertain =
+          Boolean(confirmedCaptionId) ||
+          this.isUncertainDelivery(error) ||
+          error instanceof FacebookRequestAbortedError;
+        if (operationId)
+          this.uploadOperations.complete(
+            operationId,
+            uncertain ? 'UNCERTAIN' : 'PARTIAL_SUCCESS',
+            {
+              successful: savedMessages.length,
+              uncertain: uncertain ? 1 : 0,
+              notAttempted: 0,
+              messageIds: [
+                ...savedMessages.map((message) => message.metaMessageId),
+                ...(confirmedCaptionId ? [confirmedCaptionId] : []),
+              ],
+              error: this.errorMessage(error),
+            },
+          );
         return {
-          status: uncertain ? 'UNCERTAIN' as const : 'PARTIAL_SUCCESS' as const,
+          status: uncertain
+            ? ('UNCERTAIN' as const)
+            : ('PARTIAL_SUCCESS' as const),
           messages: savedMessages,
           delivery: {
             successful: savedMessages.length,
-            failed: [{
-              part: 'caption',
-              status: this.isUncertainDelivery(error) ? 'UNCERTAIN' : 'FAILED',
-              message: 'Images were sent, but the caption was not confirmed',
-            }],
+            failed: [
+              {
+                part: 'caption',
+                status: this.isUncertainDelivery(error)
+                  ? 'UNCERTAIN'
+                  : 'FAILED',
+                message: 'Images were sent, but the caption was not confirmed',
+              },
+            ],
             notAttempted: 0,
           },
         };
       }
     }
 
-    if (operationId) this.uploadOperations.complete(operationId, 'SENT', {
-      successful: savedMessages.length,
-      notAttempted: 0,
-      messageIds: savedMessages.map((message) => message.metaMessageId),
-    });
+    if (operationId)
+      this.uploadOperations.complete(operationId, 'SENT', {
+        successful: savedMessages.length,
+        notAttempted: 0,
+        messageIds: savedMessages.map((message) => message.metaMessageId),
+      });
     return {
       status: 'SUCCESS' as const,
       messages: savedMessages,
-      delivery: { successful: savedMessages.length, failed: [], notAttempted: 0 },
+      delivery: {
+        successful: savedMessages.length,
+        failed: [],
+        notAttempted: 0,
+      },
     };
   }
 
   private async persistOutgoingMessage(input: {
-    conversation: Awaited<ReturnType<MessagesService['getAuthorizedConversation']>>['conversation'];
+    conversation: Awaited<
+      ReturnType<MessagesService['getAuthorizedConversation']>
+    >['conversation'];
     agentId: string;
     metaMessageId: string;
     text: string | null;
@@ -519,16 +728,25 @@ export class MessagesService {
             sentAt: input.sentAt,
           },
           select: {
-            id: true, conversationId: true, metaMessageId: true,
-            senderType: true, senderId: true, agentId: true, text: true,
-            attachments: true, sentAt: true,
+            id: true,
+            conversationId: true,
+            metaMessageId: true,
+            senderType: true,
+            senderId: true,
+            agentId: true,
+            text: true,
+            attachments: true,
+            sentAt: true,
             agent: { select: { id: true, name: true } },
           },
         });
         await tx.conversation.updateMany({
           where: {
             id: input.conversation.id,
-            OR: [{ lastMessageAt: null }, { lastMessageAt: { lte: input.sentAt } }],
+            OR: [
+              { lastMessageAt: null },
+              { lastMessageAt: { lte: input.sentAt } },
+            ],
           },
           data: { lastMessage: input.preview, lastMessageAt: input.sentAt },
         });
@@ -563,39 +781,193 @@ export class MessagesService {
     }
   }
 
-  private manualMessaging(conversationId: string, agentId: string) {
-    return this.messagingPolicy.requireManualReply(conversationId, agentId).then((decision) => decision.messaging);
+  async getConversationAutomation(conversationId: string, agentId: string) {
+    const { conversation } = await this.getAuthorizedConversation(
+      conversationId, agentId, { allowClosed: true },
+    );
+    if (!this.automation) throw new ServiceUnavailableException('Automation is unavailable');
+    return this.automation.conversationAutomationStatus(conversation.pageId, conversationId);
+  }
+
+  async setConversationAutomationPaused(conversationId: string, agentId: string, paused: boolean) {
+    const { conversation } = await this.getAuthorizedConversation(conversationId, agentId);
+    return this.changeAutomationPause(conversation.pageId, conversationId, paused);
+  }
+
+  private async changeAutomationPause(pageId: string, conversationId: string, paused: boolean) {
+    if (!this.automation) throw new ServiceUnavailableException('Automation is unavailable');
+    const result = await this.automation.setHumanHandover(pageId, conversationId, paused);
+    if (result.changed) {
+      try {
+        await this.chatGetway.emitConversationUpdated({
+          pageId,
+          conversationId,
+          reason: 'AUTOMATION_STATUS',
+          automation: {
+            paused: result.state.paused,
+            pausedAt: result.state.pausedAt?.toISOString() ?? null,
+          },
+        });
+      } catch {
+        this.logger.warn('Conversation automation status realtime update failed');
+      }
+    }
+    return result.state;
+  }
+
+  private async manualMessaging(conversationId: string, agentId: string) {
+    const decision = await this.messagingPolicy.requireManualReply(
+      conversationId,
+      agentId,
+    );
+    if (this.automation) {
+      const conversation = await this.prisma.conversation.findUnique({
+        where: { id: conversationId },
+        select: { pageId: true },
+      });
+      if (conversation) {
+        await this.changeAutomationPause(
+          conversation.pageId,
+          conversationId,
+          true,
+        );
+      }
+    }
+    return decision.messaging;
+  }
+
+  private logAutomationIntake(
+    context: { pageId: string; conversationId?: string; messageId?: string },
+    result: IntakeResult | string,
+  ) {
+    const queued =
+      typeof result !== 'string' && !result.duplicate && result.status === 'QUEUED';
+    this.logger.log({
+      event: queued ? 'messenger.automation.queued' : 'messenger.automation.skipped',
+      ...context,
+      ...(typeof result === 'string'
+        ? { reason: result }
+        : {
+            executionId: result.executionId,
+            reason: result.duplicate ? 'DUPLICATE_EVENT' : result.outcomeCode,
+          }),
+    });
+  }
+
+  async acceptMessengerPostback(input: {
+    metaPageId: string;
+    customerPsid: string;
+    payload: string;
+    sentAt: Date;
+  }) {
+    if (!this.automationScope || !this.automation) {
+      this.logAutomationIntake({ pageId: input.metaPageId }, 'AUTOMATION_RUNTIME_UNAVAILABLE');
+      return;
+    }
+    try {
+      const page = await this.prisma.facebookPage.findUnique({
+        where: { metaPageId: input.metaPageId },
+      });
+      if (!page || !isPageChatEnabled(page)) {
+        this.logAutomationIntake({ pageId: input.metaPageId }, 'PAGE_NOT_CONNECTED');
+        return;
+      }
+      const conversation = await this.prisma.conversation.findUnique({
+        where: {
+          pageId_customerPsid: {
+            pageId: page.id,
+            customerPsid: input.customerPsid,
+          },
+        },
+        select: { id: true },
+      });
+      const context = { pageId: input.metaPageId, conversationId: conversation?.id };
+      if (!conversation) {
+        this.logAutomationIntake(context, 'CONVERSATION_NOT_FOUND');
+        return;
+      }
+      const reason = this.automationScope.skipReason(page, conversation.id) ??
+        (page.pageAccessTokenEncrypted ? null : 'PAGE_CREDENTIAL_MISSING');
+      if (reason) {
+        this.logAutomationIntake(context, reason);
+        return;
+      }
+      // A button's mid can refer to the source message, so identify the click itself.
+      const eventId =
+        'postback:' +
+        createHash('sha256')
+          .update(
+            JSON.stringify([
+              input.metaPageId,
+              input.customerPsid,
+              input.sentAt.getTime(),
+              input.payload,
+            ]),
+          )
+          .digest('hex');
+      const result = await this.automation.acceptEvent({
+        pageId: page.id,
+        conversationId: conversation.id,
+        source: 'MESSENGER_POSTBACK',
+        eventId,
+        postbackPayload: input.payload,
+        sourceTimestamp: input.sentAt,
+      });
+      this.logAutomationIntake(context, result);
+    } catch {
+      this.logger.warn('Messenger postback automation intake failed');
+    }
   }
 
   private isUncertainDelivery(error: unknown) {
-    return error instanceof GatewayTimeoutException || error instanceof BadGatewayException;
+    return (
+      error instanceof GatewayTimeoutException ||
+      error instanceof BadGatewayException
+    );
   }
 
   private errorMessage(error: unknown) {
-    return error instanceof Error ? error.message : 'Unknown attachment processing error';
+    return error instanceof Error
+      ? error.message
+      : 'Unknown attachment processing error';
   }
 
   async saveIncomingMessage(data: IncomingMessage) {
     if (data.attachments?.length) {
       const page = await this.prisma.facebookPage.findUnique({
-        where: { metaPageId: data.metaPageId }, select: pageAccessSelect,
+        where: { metaPageId: data.metaPageId },
+        select: pageAccessSelect,
       });
-      if (!page || !isPageChatEnabled(page)) return { status: 'IGNORED' as const };
+      if (!page || !isPageChatEnabled(page))
+        return { status: 'IGNORED' as const };
     }
-    const persistedAttachments = await this.persistIncomingAttachments(data.attachments);
+    const persistedAttachments = await this.persistIncomingAttachments(
+      data.attachments,
+    );
     // Retry limited database conflicts
     for (let attempt = 1; attempt <= 3; attempt++) {
       try {
         // Save data and commit transaction
-        const result = await this.saveMessageTransaction(data, persistedAttachments);
+        const result = await this.saveMessageTransaction(
+          data,
+          persistedAttachments,
+        ).catch((error: unknown) => {
+          if (!(error instanceof MessengerAutomationIntakeError)) throw error;
+          this.logger.warn(
+            'Messenger automation intake failed. Saving customer message without automation.',
+          );
+          return this.saveMessageTransaction(data, persistedAttachments, false);
+        });
         // Notify connected agents
         if (result.status === 'SAVED') {
-          this.logger.debug(JSON.stringify({
-            event: 'facebook.messaging_policy.customer_message_received',
-            channel: data.channel,
-            conversationId: result.conversationId,
-            sentAt: data.sentAt.toISOString(),
-          }));
+          this.logger.debug(
+            JSON.stringify({
+              event: 'facebook.messaging_policy.customer_message_received',
+              channel: data.channel,
+              conversationId: result.conversationId,
+              sentAt: data.sentAt.toISOString(),
+            }),
+          );
           try {
             await this.updateCustomerProfile(result.conversationId);
             await this.chatGetway.emitNewMessage({
@@ -650,12 +1022,19 @@ export class MessagesService {
     throw new Error('Unable to save incoming message');
   }
 
-  private async persistIncomingAttachments(attachments: IncomingMessage['attachments']) {
+  private async persistIncomingAttachments(
+    attachments: IncomingMessage['attachments'],
+  ) {
     if (!attachments?.length) return undefined;
     const stored: Array<{
       id: string;
       type: string;
-      payload: { url: string | null; name?: string; mimeType?: string; size?: number };
+      payload: {
+        url: string | null;
+        name?: string;
+        mimeType?: string;
+        size?: number;
+      };
     }> = [];
     for (const attachment of attachments) {
       const url = attachment.payload?.url ?? null;
@@ -666,7 +1045,10 @@ export class MessagesService {
       }
       try {
         const remote = await fetchTrustedFacebookMedia(url);
-        const file = await this.imageStorage.persistFromBytes(remote.buffer, type);
+        const file = await this.imageStorage.persistFromBytes(
+          remote.buffer,
+          type,
+        );
         stored.push({
           id: file.id,
           type,
@@ -689,7 +1071,12 @@ export class MessagesService {
   }
 
   private isPersistableIncomingType(type: string): type is AttachmentType {
-    return type === 'image' || type === 'video' || type === 'audio' || type === 'file';
+    return (
+      type === 'image' ||
+      type === 'video' ||
+      type === 'audio' ||
+      type === 'file'
+    );
   }
 
   private async saveMessageTransaction(
@@ -697,8 +1084,14 @@ export class MessagesService {
     persistedAttachments?: Array<{
       id: string;
       type: string;
-      payload: { url: string | null; name?: string; mimeType?: string; size?: number };
+      payload: {
+        url: string | null;
+        name?: string;
+        mimeType?: string;
+        size?: number;
+      };
     }>,
+    automationIntake = true,
   ) {
     return this.prisma.$transaction(async (tx) => {
       // 1. Find connected Facebook Page
@@ -759,7 +1152,9 @@ export class MessagesService {
 
           text: data.text ?? null,
 
-          attachments: persistedAttachments?.length ? persistedAttachments : Prisma.DbNull,
+          attachments: persistedAttachments?.length
+            ? persistedAttachments
+            : Prisma.DbNull,
 
           sentAt: data.sentAt,
         },
@@ -768,8 +1163,10 @@ export class MessagesService {
       // 5. Generate conversation preview
       const preview =
         data.text ||
-      (data.attachments?.length
-          ? (data.attachments[0].type === 'audio' ? '[Audio]' : `[${data.attachments[0].type}]`)
+        (data.attachments?.length
+          ? data.attachments[0].type === 'audio'
+            ? '[Audio]'
+            : `[${data.attachments[0].type}]`
           : '[Message]');
 
       // 6. Update conversation if message is newer
@@ -796,6 +1193,42 @@ export class MessagesService {
       });
 
       // 7. Return result
+      const context = {
+        pageId: page.metaPageId,
+        conversationId: conversation.id,
+        messageId: message.id,
+      };
+      let skipReason: string | null = null;
+      if (!automationIntake) skipReason = 'INTAKE_FAILED';
+      else if (data.channel === 'standby') skipReason = 'STANDBY_CHANNEL';
+      else if (data.automationEligible === false) skipReason = 'EVENT_INELIGIBLE';
+      else if (conversation.automationPausedAt) skipReason = 'HUMAN_HANDOVER';
+      else if (!this.automationScope || !this.automation)
+        skipReason = 'AUTOMATION_RUNTIME_UNAVAILABLE';
+      else skipReason = this.automationScope.skipReason(page, conversation.id) ??
+        (page.pageAccessTokenEncrypted ? null : 'PAGE_CREDENTIAL_MISSING');
+      if (skipReason) this.logAutomationIntake(context, skipReason);
+      else if (this.automation) {
+        try {
+          const result = await this.automation.acceptEvent(
+            {
+              pageId: page.id,
+              conversationId: conversation.id,
+              source: data.quickReplyPayload
+                ? 'MESSENGER_POSTBACK'
+                : 'MESSENGER_MESSAGE',
+              eventId: message.metaMessageId,
+              inboundMessageId: message.id,
+              postbackPayload: data.quickReplyPayload,
+              sourceTimestamp: data.sentAt,
+            },
+            tx,
+          );
+          this.logAutomationIntake(context, result);
+        } catch {
+          throw new MessengerAutomationIntakeError();
+        }
+      }
       return {
         status: 'SAVED' as const,
         pageId: page.id,
@@ -884,5 +1317,4 @@ export class MessagesService {
       console.error('Failed to update customer profile:', error);
     }
   }
-
 }

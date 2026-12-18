@@ -1,0 +1,20 @@
+model AutomationSettings {
+  pageId        String    @id
+  enabled       Boolean   @default(false)
+  agentWelcomeEnabled Boolean @default(false)
+  agentWelcomeMessageTemplate String? @db.VarChar(2000)
+  runEpoch      BigInt    @default(0) @db.UnsignedBigInt
+  pausedAt      DateTime? @db.DateTime(3)
+  defaultFlowId String?
+  updatedById   String?   @db.Char(36)
+  createdAt     DateTime  @default(now()) @db.DateTime(3)
+  updatedAt     DateTime  @updatedAt @db.DateTime(3)
+
+  page        FacebookPage    @relation(fields: [pageId], references: [id], onDelete: Restrict)
+  defaultFlow AutomationFlow? @relation("AutomationDefaultFlow", fields: [pageId, defaultFlowId], references: [pageId, id], onDelete: Restrict)
+  updatedBy   User?           @relation("AutomationSettingsEditor", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([pageId, defaultFlowId])
+  @@index([updatedById])
+  @@map("automation_settings")
+}

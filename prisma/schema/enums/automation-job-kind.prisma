@@ -1,0 +1,4 @@
+enum AutomationJobKind {
+  CONTINUE_FLOW
+  SEND_MESSENGER_REPLY
+}

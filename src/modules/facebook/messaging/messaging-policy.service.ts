@@ -44,6 +44,7 @@ export class MessagingPolicyService {
     agentId: string;
     purpose: 'customer_support' | 'automated' | 'promotion';
     now?: Date;
+    threadOwnerVerified?: boolean;
   }) {
     const lastCustomerMessageAt = await this.latestCustomerSentAt(input.conversationId);
     const decision = this.decide(lastCustomerMessageAt, input);
@@ -89,6 +90,7 @@ export class MessagingPolicyService {
       agentId: string;
       purpose: 'customer_support' | 'automated' | 'promotion';
       now?: Date;
+      threadOwnerVerified?: boolean;
     },
   ) {
     const settings = this.settings();
@@ -100,7 +102,7 @@ export class MessagingPolicyService {
       manualCustomerSupport: input.purpose === 'customer_support' && input.agentId.trim().length > 0,
     });
     // A recent inbound message can arrive on standby. This service has no verified thread owner.
-    if (input.purpose === 'automated' && decision.canSend) {
+    if (input.purpose === 'automated' && decision.canSend && !input.threadOwnerVerified) {
       return { ...decision, canSend: false, messaging: null, reason: 'FACEBOOK_THREAD_CONTROL_REQUIRED' as const };
     }
     return decision;

@@ -19,6 +19,9 @@ model Message {
   agent        User?                @relation("AgentMessages", fields: [agentId], references: [id], onDelete: SetNull, onUpdate: Cascade)
   seenReceipts MessageSeenReceipt[]
 
+  automationExecutions AutomationExecution[]
+
+  @@unique([conversationId, id])
   @@index([conversationId, sentAt])
   @@index([agentId, sentAt])
   @@map("messages")

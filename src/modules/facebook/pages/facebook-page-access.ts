@@ -31,8 +31,28 @@ export async function requirePageActor(db: Pick<PageDatabase, 'user'>, userId: s
   return { id: user.id, role: user.role.name };
 }
 
-export function isPageConnectRole(role: string): role is 'CEO' | 'MERCHANT' {
-  return role === UserRoles.CEO || role === UserRoles.MERCHANT;
+// Page management is permission-gated separately from Shared Inbox access.
+export function pageConnectionOwner(actor: PageActor): string | null {
+  return actor.role === UserRoles.MERCHANT ? actor.id : null;
+}
+
+export async function requirePagePermissionActor(db: Pick<PageDatabase, 'user'>, userId: string) {
+  if (typeof userId !== 'string' || !userId.trim()) {
+    throw new ForbiddenException('Active agent account is required');
+  }
+  const user = await db.user.findFirst({
+    where: { id: userId, status: 1 },
+    select: {
+      id: true,
+      role: { select: { name: true, permissions: { select: { permission: { select: { slug: true } } } } } },
+    },
+  });
+  if (!user?.role?.name) throw new ForbiddenException('Active agent account is required');
+  return {
+    id: user.id,
+    role: user.role.name,
+    grants: new Set(user.role.permissions.map(({ permission }) => permission.slug)),
+  };
 }
 
 export function isPageChatEnabled(page: PageAccess): boolean {

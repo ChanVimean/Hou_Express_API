@@ -1,0 +1,40 @@
+model AutomationExecution {
+  id                BigInt                    @id @default(autoincrement()) @db.UnsignedBigInt
+  pageId            String
+  conversationId    String
+  sessionId         String?
+  flowId            String?
+  versionNo         Int?                      @db.UnsignedInt
+  source            AutomationEventSource
+  eventKey          String                    @db.Char(64)
+  inboundMessageId  String?
+  actionPayload     String?                   @db.VarChar(1000)
+  sourceTimestamp   DateTime                  @db.DateTime(3)
+  pageEpoch         BigInt                    @db.UnsignedBigInt
+  conversationEpoch BigInt                    @db.UnsignedBigInt
+  status            AutomationExecutionStatus @default(QUEUED)
+  outcomeCode       String?                   @db.VarChar(64)
+  receivedAt        DateTime                  @default(now()) @db.DateTime(3)
+  availableAt       DateTime                  @default(now()) @db.DateTime(3)
+  startedAt         DateTime?                 @db.DateTime(3)
+  finishedAt        DateTime?                 @db.DateTime(3)
+  leaseToken        String?                   @db.Char(36)
+  leaseExpiresAt    DateTime?                 @db.DateTime(3)
+  updatedAt         DateTime                  @updatedAt @db.DateTime(3)
+
+  conversation   Conversation           @relation(fields: [pageId, conversationId], references: [pageId, id], onDelete: Restrict)
+  session        AutomationSession?     @relation(fields: [pageId, conversationId, sessionId], references: [pageId, conversationId, id], onDelete: Restrict)
+  version        AutomationFlowVersion? @relation(fields: [pageId, flowId, versionNo], references: [pageId, flowId, number], onDelete: Restrict, onUpdate: Restrict)
+  inboundMessage Message?               @relation(fields: [conversationId, inboundMessageId], references: [conversationId, id], onDelete: Restrict)
+  jobs           AutomationJob[]
+
+  @@unique([pageId, id])
+  @@unique([pageId, source, eventKey])
+  @@index([pageId, conversationId, id])
+  @@index([pageId, conversationId, sessionId])
+  @@index([pageId, flowId, versionNo])
+  @@index([conversationId, inboundMessageId])
+  @@index([status, availableAt, id])
+  @@index([status, leaseExpiresAt])
+  @@map("automation_executions")
+}

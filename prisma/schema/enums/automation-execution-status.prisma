@@ -1,0 +1,9 @@
+enum AutomationExecutionStatus {
+  QUEUED
+  RUNNING
+  RETRY_WAIT
+  SUCCEEDED
+  SKIPPED
+  FAILED
+  NEEDS_REVIEW
+}

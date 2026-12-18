@@ -82,6 +82,57 @@ export class FacebookSendService {
     private readonly pageCredentials: FacebookPageCredentialService,
   ) {}
 
+  async ownsMessengerThread(pageMetaId: string, customerPsid: string) {
+    const appId = this.config.get<string>('META_APP_ID');
+    if (!appId) return false;
+    const { version, accessToken } = await this.getConfiguration(pageMetaId, 'STANDARD', true);
+    const url = new URL(`https://graph.facebook.com/${version}/${encodeURIComponent(pageMetaId)}/thread_owner`);
+    url.searchParams.set('recipient', customerPsid);
+    const body = await this.facebookRequest<{
+      data?: Array<{ thread_owner?: { app_id?: string | number; expiration?: number } }>;
+      error?: FacebookApiError;
+    }>(url.toString(), { headers: { Authorization: `Bearer ${accessToken}` } }, 'thread owner check');
+    const owner = body.data?.[0]?.thread_owner;
+    return body.data?.length === 1 && owner?.app_id != null && String(owner.app_id) === appId &&
+      (owner.expiration == null || owner.expiration * 1000 > Date.now());
+  }
+
+  async sendAutomationMessage(input: {
+    pageMetaId: string;
+    customerPsid: string;
+    message: object;
+    dispatch: (start: () => Promise<Response>) => Promise<Response | null>;
+  }) {
+    const { version, accessToken } = await this.getConfiguration(input.pageMetaId, 'STANDARD', true);
+    const response = await input.dispatch(() => fetch(
+      `https://graph.facebook.com/${version}/${encodeURIComponent(input.pageMetaId)}/messages`,
+      {
+        method: 'POST',
+        redirect: 'error',
+        headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recipient: { id: input.customerPsid },
+          messaging_type: 'RESPONSE',
+          message: input.message,
+        }),
+        signal: AbortSignal.timeout(15_000),
+      },
+    ));
+    if (!response) return { kind: 'blocked' as const };
+    const body = (await response.json()) as FacebookSendResponse;
+    if (response.ok && typeof body.message_id === 'string' && body.message_id) {
+      return { kind: 'sent' as const, messageId: body.message_id };
+    }
+    this.logFacebookFailure('facebook.automation_send.failed', response.status, body.error, 'STANDARD');
+    if (response.status >= 400 && response.status < 500 && body.error?.code) {
+      if (response.status === 429 || RATE_LIMIT_CODES.has(body.error.code)) {
+        return { kind: 'retryable' as const };
+      }
+      return { kind: 'rejected' as const };
+    }
+    return { kind: 'unknown' as const };
+  }
+
   async sendMessage(input: {
     pageMetaId: string;
     customerPsid: string;
@@ -283,13 +334,13 @@ export class FacebookSendService {
     return { message_id: body.message_id };
   }
 
-  private async getConfiguration(pageMetaId: string, mode: 'STANDARD' | 'HUMAN_AGENT') {
+  private async getConfiguration(pageMetaId: string, mode: 'STANDARD' | 'HUMAN_AGENT', requireStoredToken = mode === 'HUMAN_AGENT') {
     const version = this.config.get<string>('FACEBOOK_GRAPH_VERSION');
     if (!version) {
       throw new ServiceUnavailableException('Facebook Page messaging is not configured');
     }
     const accessToken = await this.pageCredentials.resolve(pageMetaId, {
-      requireStoredToken: mode === 'HUMAN_AGENT',
+      requireStoredToken,
     });
     return { version, accessToken };
   }
@@ -551,6 +602,7 @@ function sanitizeFacebookErrorMessage(message: string | undefined) {
   return message
     .replace(/\bEAA[A-Za-z0-9_-]{8,}/g, '[redacted]')
     .replace(/(access_token|oauth_token|app_secret|client_secret)=[^&\s"']+/gi, '$1=[redacted]')
+    .replace(/(signature(?:=|%3d))[a-f0-9]{64}/gi, '$1[redacted]')
     .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [redacted]')
     .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[redacted]');
 }

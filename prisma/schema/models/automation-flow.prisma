@@ -1,0 +1,35 @@
+model AutomationFlow {
+  id                     String    @id @default(cuid())
+  pageId                 String
+  name                   String    @db.VarChar(150)
+  draftGraph             Json
+  draftTriggers          Json
+  draftFormatVersion     Int       @default(1) @db.UnsignedSmallInt
+  draftRevision          Int       @default(1) @db.UnsignedInt
+  publishedVersionNo     Int?      @db.UnsignedInt
+  isActive               Boolean   @default(false)
+  archivedAt             DateTime? @db.DateTime(3)
+  sourceTemplateId       String?
+  sourceTemplateRevision Int?      @db.UnsignedInt
+  createdById            String?   @db.Char(36)
+  updatedById            String?   @db.Char(36)
+  createdAt              DateTime  @default(now()) @db.DateTime(3)
+  updatedAt              DateTime  @updatedAt @db.DateTime(3)
+
+  page             FacebookPage            @relation(fields: [pageId], references: [id], onDelete: Restrict)
+  versions         AutomationFlowVersion[] @relation("AutomationVersions")
+  publishedVersion AutomationFlowVersion?  @relation("AutomationCurrentVersion", fields: [pageId, id, publishedVersionNo], references: [pageId, flowId, number], onDelete: Restrict, onUpdate: Restrict)
+  defaultFor       AutomationSettings?     @relation("AutomationDefaultFlow")
+  sourceTemplate   AutomationTemplate?     @relation(fields: [sourceTemplateId], references: [id], onDelete: Restrict)
+  createdBy        User?                   @relation("AutomationFlowCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy        User?                   @relation("AutomationFlowEditor", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([pageId, id])
+  @@unique([pageId, id, publishedVersionNo])
+  @@index([pageId, archivedAt, updatedAt])
+  @@index([pageId, isActive, archivedAt])
+  @@index([sourceTemplateId])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("automation_flows")
+}

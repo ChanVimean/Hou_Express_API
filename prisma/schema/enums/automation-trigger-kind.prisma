@@ -1,0 +1,4 @@
+enum AutomationTriggerKind {
+  KEYWORD
+  DEFAULT_REPLY
+}

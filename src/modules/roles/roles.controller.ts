@@ -11,6 +11,7 @@ import {
 } from '@nestjs/common';
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
+import { CeoGuard } from '../../common/guards/ceo.guard.js';
 import { RolesService } from './roles.service.js';
 
 import { CreateRoleDto } from './dto/create-role.dto.js';
@@ -26,6 +27,7 @@ export class RolesController {
   // ===================== ROLE CRUD =====================
 
   @Post()
+  @UseGuards(CeoGuard)
   create(@Body() dto: CreateRoleDto) {
     return this.rolesService.create(dto);
   }
@@ -53,6 +55,7 @@ export class RolesController {
   }
 
   @Put(':roleId/permissions')
+  @UseGuards(CeoGuard)
   updateRolePermissions(
     @Param('roleId', new ParseUUIDPipe()) roleId: string,
     @Body() dto: UpdateRolePermissionsDto,
@@ -68,6 +71,7 @@ export class RolesController {
   }
 
   @Put(':roleId/sidebar-menus')
+  @UseGuards(CeoGuard)
   updateRoleSidebarMenus(
     @Param('roleId', new ParseUUIDPipe()) roleId: string,
     @Body() dto: UpdateRoleSidebarMenusDto,
@@ -78,6 +82,7 @@ export class RolesController {
   // ===================== ROLE UPDATE / DELETE =====================
 
   @Put(':id')
+  @UseGuards(CeoGuard)
   update(
     @Param('id', new ParseUUIDPipe()) id: string,
     @Body() dto: UpdateRoleDto,
@@ -86,6 +91,7 @@ export class RolesController {
   }
 
   @Delete(':id')
+  @UseGuards(CeoGuard)
   remove(@Param('id', new ParseUUIDPipe()) id: string) {
     return this.rolesService.remove(id);
   }

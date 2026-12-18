@@ -1,0 +1,5 @@
+enum AutomationDispatchOutcome {
+  CONFIRMED_SENT
+  CONFIRMED_NOT_SENT
+  UNKNOWN
+}

@@ -4,7 +4,8 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { PrismaService } from '../../../database/prisma.service.js';
 import { logConnectFailure } from '../facebook-connect-diagnostics.js';
-import { isPageConnectRole, requirePageActor, type PageActor } from '../pages/facebook-page-access.js';
+import { FacebookPagePermissions } from '../../../common/constants/permission.constants.js';
+import { requirePagePermissionActor, type PageActor } from '../pages/facebook-page-access.js';
 import { FacebookPageCredentialService } from '../pages/facebook-page-credential.service.js';
 
 type GraphPage = { id?: string; name?: string; access_token?: string };
@@ -24,8 +25,8 @@ export class FacebookOAuthService {
   ) {}
 
   async authorizationUrl(userId: string) {
-    const actor = await requirePageActor(this.prisma, userId);
-    if (!isPageConnectRole(actor.role)) throw new ForbiddenException('Facebook Page connection is not authorized');
+    const actor = await requirePagePermissionActor(this.prisma, userId);
+    this.requireOAuthPermission(actor);
     const url = new URL(`https://www.facebook.com/${this.version()}/dialog/oauth`);
     url.searchParams.set('client_id', this.appId());
     url.searchParams.set('redirect_uri', this.redirectUri());
@@ -47,10 +48,11 @@ export class FacebookOAuthService {
       logConnectFailure(this.logger, 'state_validation', 'signed_state_rejected');
       throw error;
     }
-    const actor = await requirePageActor(this.prisma, connectingUser.id);
-    if (actor.role !== connectingUser.role || !isPageConnectRole(actor.role)) {
+    const actor = await requirePagePermissionActor(this.prisma, connectingUser.id);
+    if (actor.role !== connectingUser.role) {
       throw new ForbiddenException('Facebook Page connection is no longer authorized');
     }
+    this.requireOAuthPermission(actor);
     if (!code) {
       logConnectFailure(this.logger, 'oauth_callback', 'missing_authorization_code');
       throw new BadRequestException('Facebook did not return an authorization code');
@@ -72,16 +74,22 @@ export class FacebookOAuthService {
           metaPageId: page.id,
           name: page.name,
           accessToken: page.access_token,
-        }, actor);
+        }, { id: actor.id, role: actor.role });
         if (saved) connected += 1;
         else failed += 1;
       } catch (error) {
         // A failed subscription or conflicting owner must not block other authorized Pages.
-        if (!(error instanceof ConflictException || error instanceof BadGatewayException)) throw error;
+        if (!(error instanceof ConflictException || error instanceof BadGatewayException || error instanceof ForbiddenException)) throw error;
         failed += 1;
       }
     }
     return { connected, failed, userId: actor.id };
+  }
+
+  private requireOAuthPermission(actor: PageActor & { grants: Set<string> }) {
+    if (!actor.grants.has(FacebookPagePermissions.connect) && !actor.grants.has(FacebookPagePermissions.reconnect)) {
+      throw new ForbiddenException('Facebook Page connection is not authorized');
+    }
   }
 
   private async exchangeCode(code: string) {
@@ -197,7 +205,7 @@ export class FacebookOAuthService {
     if (typeof parsed?.exp !== 'number' || !Number.isFinite(parsed.exp) || parsed.exp <= Date.now()) {
       throw new BadRequestException('Facebook OAuth state expired');
     }
-    if (typeof parsed.userId !== 'string' || !parsed.userId || !parsed.role || !isPageConnectRole(parsed.role)) {
+    if (typeof parsed.userId !== 'string' || !parsed.userId || typeof parsed.role !== 'string' || !parsed.role) {
       throw new BadRequestException('Invalid Facebook OAuth state');
     }
     return { id: parsed.userId, role: parsed.role };

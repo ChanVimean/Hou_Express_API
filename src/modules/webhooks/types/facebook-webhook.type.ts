@@ -25,12 +25,14 @@ export interface FacebookMessagingEvent {
   timestamp: number;
 
   message?: FacebookMessage;
+  postback?: { mid?: string; payload?: string };
 }
 
 export interface FacebookMessage {
   mid: string;
   text?: string;
   is_echo?: boolean;
+  quick_reply?: { payload?: string };
   attachments?: FacebookAttachment[];
 }
 

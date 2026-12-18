@@ -2,10 +2,11 @@ import { BadGatewayException, ConflictException, ForbiddenException, Injectable,
 import { ConfigService } from '@nestjs/config';
 import { setTimeout as delay } from 'node:timers/promises';
 import { UserRoles } from '../../../common/constants/role.constants.js';
+import { FacebookPagePermissions } from '../../../common/constants/permission.constants.js';
 import { PrismaService } from '../../../database/prisma.service.js';
 import { Prisma, type FacebookPage } from '../../../generated/prisma/client.js';
 import { logConnectFailure } from '../facebook-connect-diagnostics.js';
-import { canManagePage, isPageChatEnabled, isPageConnectRole, pageAccessSelect, requirePageActor, type PageActor } from './facebook-page-access.js';
+import { canManagePage, isPageChatEnabled, pageAccessSelect, pageConnectionOwner, requirePagePermissionActor, type PageActor } from './facebook-page-access.js';
 import { decryptPageToken, encryptPageToken } from './facebook-token-crypto.js';
 
 export const connectionRequestSelect = {
@@ -15,7 +16,7 @@ export const connectionRequestSelect = {
 } satisfies Prisma.FacebookPageSelect;
 
 const clearReview = { reviewedById: null, reviewedAt: null, reviewNote: null };
-const subscribedFields = ['messages', 'messaging_postbacks', 'feed'];
+const subscribedFields = ['messages', 'messaging_postbacks', 'feed', 'standby'];
 const graphRequestTimeout = 5_000;
 const transactionTimeout = 20_000;
 const retryDelays = [250, 500];
@@ -102,7 +103,10 @@ export class FacebookPageCredentialService {
 
   disconnect(pageId: string, userId: string) {
     return this.withLockedPage({ id: pageId }, async (tx, page, deadline) => {
-      const actor = await requirePageActor(tx, userId);
+      const actor = await requirePagePermissionActor(tx, userId);
+      if (!actor.grants.has(FacebookPagePermissions.disconnect)) {
+        throw new ForbiddenException('Facebook Page disconnect is not authorized');
+      }
       if (!page || !canManagePage(actor, page)) throw new NotFoundException('Facebook Page not found');
       if (page.isActive || page.pageAccessTokenEncrypted) {
         await this.removeSubscription(page, deadline, page.merchantId === null);
@@ -119,12 +123,16 @@ export class FacebookPageCredentialService {
     try {
       const pageAccessTokenEncrypted = encryptPageToken(input.accessToken, this.encryptionKey());
       return await this.withLockedPage({ metaPageId: input.metaPageId }, async (tx, page, deadline) => {
-        const actor = await requirePageActor(tx, connectingUser.id);
-        if (!isPageConnectRole(actor.role) || actor.role !== connectingUser.role) {
+        const actor = await requirePagePermissionActor(tx, connectingUser.id);
+        const merchantId = pageConnectionOwner(actor);
+        if (actor.role !== connectingUser.role) {
           throw new ForbiddenException('Facebook Page connection is no longer authorized');
         }
-        const merchantId = actor.role === UserRoles.MERCHANT ? actor.id : null;
         if (page && page.merchantId !== merchantId) throw new ConflictException('Facebook Page is already registered');
+        const action = page ? FacebookPagePermissions.reconnect : FacebookPagePermissions.connect;
+        if (!actor.grants.has(action)) {
+          throw new ForbiddenException('Facebook Page connection is not authorized for this action');
+        }
 
         const data = { name: input.name, pageAccessTokenEncrypted };
         const refreshing = page?.connectionStatus === 'APPROVED' && page.isActive;
@@ -160,8 +168,12 @@ export class FacebookPageCredentialService {
 
   review(pageId: string, userId: string, decision: 'APPROVED' | 'REJECTED', reviewNote?: string) {
     return this.withLockedPage({ id: pageId }, async (tx, page, deadline) => {
-      const actor = await requirePageActor(tx, userId);
+      const actor = await requirePagePermissionActor(tx, userId);
       if (actor.role !== UserRoles.CEO) throw new ForbiddenException('Only the CEO can review Page requests');
+      const action = decision === 'APPROVED' ? FacebookPagePermissions.approve : FacebookPagePermissions.reject;
+      if (!actor.grants.has(FacebookPagePermissions.review) || !actor.grants.has(action)) {
+        throw new ForbiddenException('Facebook Page review action is not authorized');
+      }
       if (!page || !page.merchantId) throw new NotFoundException('Facebook Page request not found');
       if (decision === 'APPROVED') {
         if (page.connectionStatus !== 'PENDING' || page.isActive || !page.pageAccessTokenEncrypted) {

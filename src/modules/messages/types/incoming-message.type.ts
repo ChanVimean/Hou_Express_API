@@ -7,6 +7,8 @@ export interface IncomingMessage {
   metaMessageId: string;
 
   text?: string;
+  quickReplyPayload?: string;
+  automationEligible?: boolean;
   attachments?: FacebookAttachment[];
 
   sentAt: Date;

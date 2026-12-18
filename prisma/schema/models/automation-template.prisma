@@ -1,0 +1,29 @@
+model AutomationTemplate {
+  id            String    @id @default(cuid())
+  key           String    @db.VarChar(120)
+  ownerKey      String?   @db.VarChar(45)
+  name          String    @db.VarChar(150)
+  description   String?   @db.VarChar(500)
+  graph         Json
+  triggers      Json
+  formatVersion Int       @default(1) @db.UnsignedSmallInt
+  revision      Int       @default(1) @db.UnsignedInt
+  archivedAt    DateTime? @db.DateTime(3)
+  sourcePageId  String?
+  createdById   String?   @db.Char(36)
+  updatedById   String?   @db.Char(36)
+  createdAt     DateTime  @default(now()) @db.DateTime(3)
+  updatedAt     DateTime  @updatedAt @db.DateTime(3)
+
+  flows     AutomationFlow[]
+  sourcePage FacebookPage? @relation("AutomationTemplateSourcePage", fields: [sourcePageId], references: [id], onDelete: SetNull)
+  createdBy User?            @relation("AutomationTemplateCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy User?            @relation("AutomationTemplateEditor", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([ownerKey, key])
+  @@index([ownerKey, archivedAt, name])
+  @@index([sourcePageId])
+  @@index([createdById])
+  @@index([updatedById])
+  @@map("automation_templates")
+}

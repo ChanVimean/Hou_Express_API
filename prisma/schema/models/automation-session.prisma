@@ -1,0 +1,29 @@
+model AutomationSession {
+  id             String                  @id @default(cuid())
+  pageId         String
+  conversationId String
+  flowId         String?
+  versionNo      Int?                    @db.UnsignedInt
+  status         AutomationSessionStatus
+  activeSlot     Int?                    @db.UnsignedTinyInt
+  currentNodeId  String?                 @db.VarChar(100)
+  variables      Json?
+  pausedAt       DateTime?               @db.DateTime(3)
+  pausedById     String?                 @db.Char(36)
+  expiresAt      DateTime?               @db.DateTime(3)
+  endedAt        DateTime?               @db.DateTime(3)
+  createdAt      DateTime                @default(now()) @db.DateTime(3)
+  updatedAt      DateTime                @updatedAt @db.DateTime(3)
+
+  conversation Conversation           @relation(fields: [pageId, conversationId], references: [pageId, id], onDelete: Restrict)
+  version      AutomationFlowVersion? @relation(fields: [pageId, flowId, versionNo], references: [pageId, flowId, number], onDelete: Restrict, onUpdate: Restrict)
+  pausedBy     User?                  @relation("AutomationSessionPauser", fields: [pausedById], references: [id], onDelete: SetNull)
+  executions   AutomationExecution[]
+
+  @@unique([pageId, conversationId, activeSlot])
+  @@unique([pageId, conversationId, id])
+  @@index([pageId, flowId, versionNo])
+  @@index([status, expiresAt])
+  @@index([pausedById])
+  @@map("automation_sessions")
+}

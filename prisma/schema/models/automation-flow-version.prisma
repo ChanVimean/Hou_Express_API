@@ -1,0 +1,21 @@
+model AutomationFlowVersion {
+  pageId        String
+  flowId        String
+  number        Int       @db.UnsignedInt
+  graph         Json
+  formatVersion Int       @db.UnsignedSmallInt
+  sealedAt      DateTime? @db.DateTime(3)
+  publishedById String?   @db.Char(36)
+  createdAt     DateTime  @default(now()) @db.DateTime(3)
+
+  flow        AutomationFlow        @relation("AutomationVersions", fields: [pageId, flowId], references: [pageId, id], onDelete: Restrict, onUpdate: Restrict)
+  currentFor  AutomationFlow?       @relation("AutomationCurrentVersion")
+  publishedBy User?                 @relation("AutomationPublisher", fields: [publishedById], references: [id], onDelete: SetNull)
+  triggers    AutomationTrigger[]
+  sessions    AutomationSession[]
+  executions  AutomationExecution[]
+
+  @@id([pageId, flowId, number])
+  @@index([publishedById])
+  @@map("automation_flow_versions")
+}

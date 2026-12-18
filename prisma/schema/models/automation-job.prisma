@@ -1,0 +1,30 @@
+model AutomationJob {
+  id                String                     @id @default(cuid())
+  pageId            String
+  executionId       BigInt                     @db.UnsignedBigInt
+  stepKey           String                     @db.VarChar(100)
+  kind              AutomationJobKind
+  status            AutomationJobStatus        @default(QUEUED)
+  payload           Json?
+  attemptCount      Int                        @default(0) @db.UnsignedSmallInt
+  maxAttempts       Int                        @default(3) @db.UnsignedSmallInt
+  attemptHistory    Json?
+  availableAt       DateTime                   @default(now()) @db.DateTime(3)
+  lastAttemptAt     DateTime?                  @db.DateTime(3)
+  finishedAt        DateTime?                  @db.DateTime(3)
+  lastErrorCode     String?                    @db.VarChar(64)
+  dispatchToken     String?                    @db.Char(36)
+  dispatchOutcome   AutomationDispatchOutcome?
+  dispatchSlot      Int?                       @db.UnsignedTinyInt
+  reconciliationRef String?                    @db.VarChar(191)
+  providerMessageId String?                    @db.VarChar(191)
+  createdAt         DateTime                   @default(now()) @db.DateTime(3)
+  updatedAt         DateTime                   @updatedAt @db.DateTime(3)
+
+  execution AutomationExecution @relation(fields: [pageId, executionId], references: [pageId, id], onDelete: Restrict)
+
+  @@unique([pageId, executionId, stepKey])
+  @@unique([pageId, executionId, dispatchSlot])
+  @@index([pageId, executionId, status, availableAt])
+  @@map("automation_jobs")
+}

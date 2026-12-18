@@ -23,6 +23,14 @@ model User {
 
   requestedTickets Ticket[] @relation("TicketRequester")
 
+  editedAutomationSettings   AutomationSettings[]    @relation("AutomationSettingsEditor")
+  createdAutomationFlows     AutomationFlow[]        @relation("AutomationFlowCreator")
+  editedAutomationFlows      AutomationFlow[]        @relation("AutomationFlowEditor")
+  publishedAutomationFlows   AutomationFlowVersion[] @relation("AutomationPublisher")
+  pausedAutomationSessions   AutomationSession[]     @relation("AutomationSessionPauser")
+  createdAutomationTemplates AutomationTemplate[]    @relation("AutomationTemplateCreator")
+  editedAutomationTemplates  AutomationTemplate[]    @relation("AutomationTemplateEditor")
+
   @@index([roleId])
   @@map("users")
 }
