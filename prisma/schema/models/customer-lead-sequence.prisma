@@ -1,0 +1,6 @@
+model CustomerLeadSequence {
+  key   String @id @db.VarChar(50)
+  value Int    @default(0)
+
+  @@map("customer_lead_sequences")
+}

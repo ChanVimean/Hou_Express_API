@@ -1,0 +1,7 @@
+enum CustomerLeadStatus {
+  NEW
+  FOLLOW_UP
+  CLOSE_SUCCESS
+  REJECT
+  PENDING
+}

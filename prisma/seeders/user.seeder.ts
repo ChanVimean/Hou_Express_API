@@ -37,11 +37,20 @@ export async function seedUsers(prisma: PrismaClient) {
       create: {
         name: 'Inbox reply',
         slug: 'inbox.reply',
-        description: 'Send replies and attachments in the shared Facebook inbox',
+        description:
+          'Send replies and attachments in the shared Facebook inbox',
       },
     });
 
-    const inboxAgentRoles = ['ADMIN', 'STAFF', 'SUPERVISOR', 'MANAGER', 'EMPLOYEE', 'CEO', 'MERCHANT'] as const;
+    const inboxAgentRoles = [
+      'ADMIN',
+      'STAFF',
+      'SUPERVISOR',
+      'MANAGER',
+      'EMPLOYEE',
+      'CEO',
+      'MERCHANT',
+    ] as const;
     for (const roleName of inboxAgentRoles) {
       const roleId = roleMap[roleName];
       if (!roleId) continue;

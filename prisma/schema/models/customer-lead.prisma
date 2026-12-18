@@ -1,0 +1,30 @@
+model CustomerLead {
+  id   String @id @default(uuid()) @db.Char(36)
+  code String @unique @db.VarChar(20)
+
+  shopName              String  @map("shop_name") @db.VarChar(150)
+  phone                 String  @db.VarChar(20)
+  area                  String  @db.VarChar(100)
+  productType           String  @map("product_type") @db.VarChar(100)
+  estimatedDailyParcels Int     @map("estimated_daily_parcels")
+  currentCourier        String? @map("current_courier") @db.VarChar(100)
+
+  status CustomerLeadStatus @default(NEW)
+
+  responsibleSalespersonId String @map("responsible_salesperson_id") @db.Char(36)
+  responsibleSalesperson   User   @relation("LeadResponsibleSalesperson", fields: [responsibleSalespersonId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  createdById String @map("created_by_id") @db.Char(36)
+  createdBy   User   @relation("LeadCreatedBy", fields: [createdById], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  activities CustomerLeadActivity[]
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt DateTime? @updatedAt @map("updated_at") @db.Timestamp(0)
+
+  @@index([responsibleSalespersonId])
+  @@index([createdById])
+  @@index([status])
+  @@index([shopName])
+  @@map("customer_leads")
+}

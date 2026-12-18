@@ -198,6 +198,38 @@ const permissions = [
     description: 'Allow user to mark Ticket as Pending',
   },
 
+  // Customer Leads
+  {
+    name: 'View Customer Leads',
+    slug: 'customers-lead.view',
+    description: 'View customer lead records',
+  },
+  {
+    name: 'Add Customer Leads',
+    slug: 'customers-lead.add',
+    description: 'Create new customer leads',
+  },
+  {
+    name: 'Update Customer Leads',
+    slug: 'customers-lead.update',
+    description: 'Update existing customer leads',
+  },
+  {
+    name: 'Delete Customer Leads',
+    slug: 'customers-lead.delete',
+    description: 'Delete customer leads',
+  },
+  {
+    name: 'Assign Customer Leads',
+    slug: 'customers-lead.assign',
+    description: 'Assign customer leads to other salespeople',
+  },
+  {
+    name: 'Add Lead Activities',
+    slug: 'customers-lead.activity.add',
+    description: 'Add notes and activities to customer leads',
+  },
+
   // Ticket Categories
   {
     name: 'Add Ticket Category',
