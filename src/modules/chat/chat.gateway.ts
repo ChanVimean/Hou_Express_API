@@ -140,8 +140,11 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     return this.emitToPage('message:new', event);
   }
 
-  emitConversationUpdated({ pageId, conversationId, messageId, unseenMessageCount, reason }: ConversationUpdatedEvent) {
-    return this.emitToPage('conversation:updated', { pageId, conversationId, messageId, unseenMessageCount, reason });
+  emitConversationUpdated({ pageId, conversationId, messageId, unseenMessageCount, reason, automation }: ConversationUpdatedEvent) {
+    return this.emitToPage('conversation:updated', {
+      pageId, conversationId, messageId, unseenMessageCount, reason,
+      ...(automation ? { automation } : {}),
+    });
   }
 
   private async authenticate(client: InboxSocket) {

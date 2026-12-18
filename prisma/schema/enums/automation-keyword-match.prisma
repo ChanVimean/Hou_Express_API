@@ -1,0 +1,4 @@
+enum AutomationKeywordMatch {
+  EXACT
+  CONTAINS
+}

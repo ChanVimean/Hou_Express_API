@@ -12,5 +12,6 @@ export interface ConversationUpdatedEvent {
   conversationId: string;
   messageId?: string;
   unseenMessageCount?: number;
-  reason: 'COMMUNICATION' | 'SALES_STATUS';
+  reason: 'COMMUNICATION' | 'SALES_STATUS' | 'AUTOMATION_STATUS';
+  automation?: { paused: boolean; pausedAt: string | null };
 }

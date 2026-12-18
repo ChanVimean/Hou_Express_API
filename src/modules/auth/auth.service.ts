@@ -295,6 +295,9 @@ export class AuthService {
         role: {
           select: {
             name: true,
+            permissions: {
+              select: { permission: { select: { slug: true } } },
+            },
           },
         },
       },
@@ -309,6 +312,7 @@ export class AuthService {
       status: user.status,
       role: user.role.name,
       roleId: user.roleId,
+      permissions: user.role.permissions.map(({ permission }) => permission.slug),
     };
   }
 

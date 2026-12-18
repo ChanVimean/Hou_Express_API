@@ -10,10 +10,18 @@ import { readdir, readFile } from 'node:fs/promises';
 import request from 'supertest';
 import { vi } from 'vitest';
 import { seedUsers } from '../prisma/seeders/user.seeder.js';
+import { seedFacebookPagePermissions } from '../prisma/seeders/permission.seeder.js';
+import { seedCeoPermissions } from '../prisma/seeders/ceo-permissions.seed.js';
+import { FacebookPagePermissions } from '../src/common/constants/permission.constants.js';
+import { RolesController } from '../src/modules/roles/roles.controller.js';
+import { RolesService } from '../src/modules/roles/roles.service.js';
+import { MembersController } from '../src/modules/members/members.controller.js';
+import { MembersService } from '../src/modules/members/members.service.js';
 import { PrismaService } from '../src/database/prisma.service.js';
 import { PrismaClient } from '../src/generated/prisma/client.js';
 import { AuthService } from '../src/modules/auth/auth.service.js';
-import { JwtStrategy } from '../src/modules/auth/strategies/jwt.strategy.js';
+import { AuthController } from '../src/modules/auth/auth.controller.js';
+import { JwtStrategy } from '../src/common/strategies/jwt.strategy.js';
 import { ConversationsController } from '../src/modules/conversations/conversations.controller.js';
 import { ConversationsService } from '../src/modules/conversations/conversations.service.js';
 import { FacebookPagesController } from '../src/modules/facebook-pages/facebook-pages.controller.js';
@@ -53,14 +61,19 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
   const graphPages: Array<{ id: string; name: string; access_token: string }> = [];
   let failSubscribe = false;
   let beforeSubscribe: ((id: string) => Promise<void>) | undefined;
+  let beforeDiscovery: (() => Promise<void>) | undefined;
   const graph = vi.fn(async (input: URL | string, init?: RequestInit) => {
     const url = new URL(input);
     expect(url.origin).toBe('https://graph.facebook.com');
     if (url.pathname.endsWith('/oauth/access_token')) return Response.json({ access_token: 'fixture-user-token' });
-    if (url.pathname.endsWith('/me/accounts')) return Response.json({ data: graphPages });
+    if (url.pathname.endsWith('/me/accounts')) {
+      await beforeDiscovery?.();
+      return Response.json({ data: graphPages });
+    }
     const id = url.pathname.split('/')[2];
     expect(url.pathname).toMatch(/\/subscribed_apps$/);
-    const accessToken = init?.method === 'DELETE' && id !== 'disconnect-company' ? appId + '|' + appSecret : pageToken;
+    const company = ['disconnect-company', 'custom-company'].includes(id);
+    const accessToken = init?.method === 'DELETE' && !company ? appId + '|' + appSecret : pageToken;
     expect(init?.headers).toMatchObject({ Authorization: 'Bearer ' + accessToken });
     if (init?.method === 'POST') {
       await beforeSubscribe?.(id);
@@ -73,7 +86,7 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
       return Response.json({ success: true });
     }
     return Response.json({ data: subscriptions.has(id)
-      ? [{ id: appId, subscribed_fields: ['messages', 'messaging_postbacks', 'feed'] }]
+      ? [{ id: appId, subscribed_fields: ['messages', 'messaging_postbacks', 'feed', 'standby'] }]
       : [{ id: 'another-app' }] });
   });
 
@@ -114,7 +127,9 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
       );
       await sql.query('INSERT INTO conversations (id, pageId, customerPsid, updatedAt) VALUES (?, ?, ?, NOW())',
         ['legacy-conversation', 'legacy-active', 'customer']);
-      await sql.query(await readFile(new URL(migration + '/migration.sql', folder), 'utf8'));
+      for (const name of migrations.filter((name) => name >= migration)) {
+        await sql.query(await readFile(new URL(name + '/migration.sql', folder), 'utf8'));
+      }
     } finally {
       await sql.end();
     }
@@ -132,6 +147,7 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
     try {
       await seedUsers(prisma);
       await seedUsers(prisma);
+      await seedFacebookPagePermissions(prisma);
     } finally {
       info.mockRestore();
       table.mockRestore();
@@ -153,10 +169,10 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
     });
     jwt = new JwtService({ secret: signingKey, signOptions: { expiresIn: '15m' } });
     const module = await Test.createTestingModule({
-      controllers: [FacebookPagesController, FacebookOAuthController, ConversationsController],
+      controllers: [AuthController, FacebookPagesController, FacebookOAuthController, ConversationsController, RolesController, MembersController],
       providers: [
         FacebookPagesService, FacebookPageCredentialService, FacebookOAuthService, FacebookConnectAuthGuard,
-        AuthService, JwtStrategy,
+        AuthService, JwtStrategy, RolesService, MembersService,
         { provide: ConfigService, useValue: config },
         { provide: JwtService, useValue: jwt },
         { provide: PrismaService, useValue: prisma },
@@ -168,6 +184,33 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
     app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }));
     await app.init();
     credentials = app.get(FacebookPageCredentialService);
+
+    const catalog = await prisma.permission.findMany({
+      where: { slug: { in: Object.values(FacebookPagePermissions) } },
+      include: { roles: true },
+    });
+    expect(catalog).toHaveLength(7);
+    for (const permission of catalog) {
+      expect(permission.roles).toEqual([expect.objectContaining({ roleId: existingCeoRoleId })]);
+    }
+    await http().get('/facebook-pages').set('Cookie', cookie(merchant, 'MERCHANT')).expect(403);
+    await http().get('/facebook/pages/connect').set('Cookie', cookie(merchant, 'MERCHANT')).expect(403);
+
+    // Explicit CEO delegation for the connection and Inbox scenarios below.
+    const roles = await prisma.role.findMany({ where: { name: { not: 'CEO' } } });
+    const merchantActions = new Set<string>([
+      FacebookPagePermissions.connect, FacebookPagePermissions.reconnect, FacebookPagePermissions.disconnect,
+    ]);
+    for (const role of roles) {
+      const route = '/roles/' + role.id + '/permissions';
+      const access = cookie(ceo, 'CEO');
+      const { body } = await http().get(route).set('Cookie', access).expect(200);
+      const delegated = catalog.filter(({ slug }) => slug === FacebookPagePermissions.view ||
+        (role.name === 'MERCHANT' && merchantActions.has(slug)));
+      await http().put(route).set('Cookie', access)
+        .send({ permissionIds: [...body.permissionIds, ...delegated.map(item => item.id)] }).expect(200);
+    }
+    await seedFacebookPagePermissions(prisma);
   }, 30_000);
 
   beforeEach(() => {
@@ -175,6 +218,7 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
     subscriptions.clear();
     graphPages.length = 0;
     beforeSubscribe = undefined;
+    beforeDiscovery = undefined;
     failSubscribe = false;
     vi.stubGlobal('fetch', graph);
   });
@@ -206,6 +250,87 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
   function http() {
     return request(app.getHttpServer());
   }
+
+  it('restricts role writes and prevents assigning or taking over a CEO account', async () => {
+    const adminId = await createUser('ADMIN', 'role-test-admin');
+    const permission = await prisma.permission.findUniqueOrThrow({ where: { slug: FacebookPagePermissions.approve } });
+    const grant = `/roles/${existingCeoRoleId}/permissions`;
+    await http().put(grant).send({ permissionIds: [permission.id] }).expect(401);
+    await http().put(grant).set('Cookie', cookie(adminId, 'CEO')).send({ permissionIds: [] }).expect(403);
+    await http().put(`/roles/${existingCeoRoleId}`).set('Cookie', cookie(adminId, 'ADMIN')).send({ name: 'Other' }).expect(403);
+    await http().post('/roles').set('Cookie', cookie(merchant, 'MERCHANT')).send({ name: 'Other' }).expect(403);
+    await http().delete(`/roles/${existingCeoRoleId}`).set('Cookie', cookie(adminId, 'ADMIN')).expect(403);
+    await http().patch(`/members/${adminId}`).set('Cookie', cookie(adminId, 'ADMIN')).send({ roleId: existingCeoRoleId }).expect(403);
+    await http().patch(`/members/${ceo}`).set('Cookie', cookie(adminId, 'ADMIN')).send({ password: 'OtherPassword123!' }).expect(403);
+    const { body } = await http().get(grant).set('Cookie', cookie(ceo, 'CEO')).expect(200);
+    await http().put(grant).set('Cookie', cookie(ceo, 'CEO')).send({ permissionIds: body.permissionIds }).expect(200);
+  });
+
+  it('keeps CEO review available while an approval grant is revoked, including after reseeding', async () => {
+    await connectPage('permission-review');
+    const pending = await getPage('permission-review');
+    const route = '/facebook-pages/connection-requests';
+    const grantRoute = `/roles/${existingCeoRoleId}/permissions`;
+    const access = cookie(ceo, 'CEO');
+    const { body } = await http().get(grantRoute).set('Cookie', access).expect(200);
+    const approve = await prisma.permission.findUniqueOrThrow({ where: { slug: FacebookPagePermissions.approve } });
+    const assign = (permissionIds: string[]) => http().put(grantRoute).set('Cookie', access).send({ permissionIds }).expect(200);
+    try {
+      await assign(body.permissionIds.filter((id: string) => id !== approve.id));
+      await seedFacebookPagePermissions(prisma);
+      await seedCeoPermissions(prisma);
+      await http().get(route).set('Cookie', access).expect(200);
+      await http().patch(`${route}/${pending.id}/approve`).set('Cookie', access).expect(403);
+      expect(graph).not.toHaveBeenCalled();
+      expect(await getPage(pending.metaPageId)).toMatchObject({ connectionStatus: 'PENDING', isActive: false });
+    } finally {
+      await assign(body.permissionIds);
+    }
+    await http().patch(`${route}/${pending.id}/approve`).set('Cookie', access).expect(200);
+  });
+
+  it('separates connect and reconnect and honors revocation during OAuth and on reseed', async () => {
+    const role = await prisma.role.findUniqueOrThrow({ where: { name: 'MERCHANT' }, include: { permissions: { include: { permission: true } } } });
+    const grants = await http().get(`/roles/${role.id}/permissions`).set('Cookie', cookie(ceo, 'CEO')).expect(200);
+    const original: string[] = grants.body.permissionIds;
+    const setGrants = (removed: string[]) => http().put(`/roles/${role.id}/permissions`)
+      .set('Cookie', cookie(ceo, 'CEO')).send({ permissionIds: original.filter(id => !role.permissions.some(grant => grant.permissionId === id && removed.includes(grant.permission.slug))) }).expect(200);
+    const access = cookie(merchant, 'MERCHANT');
+    const start = () => http().get('/facebook/pages/connect').set('Cookie', access);
+    const callback = (response: request.Response) => http().get('/facebook/pages/connect/callback')
+      .query({ code: 'fixture-code', state: new URL(response.headers.location).searchParams.get('state') })
+      .set('Cookie', access + '; ' + (response.headers['set-cookie'] as unknown as string[])[0].split(';')[0]);
+    try {
+      await connectPage('permission-owned');
+      await setGrants([FacebookPagePermissions.reconnect]);
+      graphPages.push({ id: 'permission-owned', name: 'Owned', access_token: pageToken });
+      await callback(await start().expect(302)).expect('Location', /connected=0&failed=1/);
+
+      await setGrants([FacebookPagePermissions.connect, FacebookPagePermissions.view]);
+      await http().get('/facebook-pages').set('Cookie', access).expect(403);
+      graphPages.push({ id: 'permission-new', name: 'New', access_token: pageToken });
+      await callback(await start().expect(302)).expect('Location', /connected=1&failed=1/);
+      expect(await prisma.facebookPage.findUnique({ where: { metaPageId: 'permission-new' } })).toBeNull();
+
+      const inFlight = await start().expect(302);
+      await setGrants([FacebookPagePermissions.connect, FacebookPagePermissions.reconnect]);
+      await start().expect(403);
+      graph.mockClear();
+      await callback(inFlight).expect('Location', /facebook=error/);
+      expect(graph).not.toHaveBeenCalled();
+      await seedFacebookPagePermissions(prisma);
+      await seedCeoPermissions(prisma);
+      await start().expect(403);
+
+      await setGrants([]);
+      const pendingPersistence = await start().expect(302);
+      beforeDiscovery = async () => { await setGrants([FacebookPagePermissions.connect, FacebookPagePermissions.reconnect]); };
+      await callback(pendingPersistence).expect('Location', /connected=0&failed=2/);
+      expect(await prisma.facebookPage.findUnique({ where: { metaPageId: 'permission-new' } })).toBeNull();
+    } finally {
+      await setGrants([]);
+    }
+  });
 
   it('backfills existing Pages and preserves credentials, Page IDs, activity, and conversations', async () => {
     const active = await getPage('legacy-meta');
@@ -508,8 +633,8 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
 
     for (const { id, role, allowed } of actors) {
       const access = cookie(id, role);
-      const { body } = await http().get('/facebook-pages').set('Cookie', access).expect(200);
-      const listed = new Set(body.map((page: { id: string }) => page.id));
+      const { body } = await http().get('/facebook-pages').set('Cookie', access).expect(role === unknownRole ? 403 : 200);
+      const listed = new Set(role === unknownRole ? [] : body.map((page: { id: string }) => page.id));
       for (const [index, page] of pages.entries()) {
         const canAccess = allowed.includes(index);
         const status = canAccess ? 200 : 404;
@@ -590,7 +715,7 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
       await credentials.review(page.id, ceo, 'APPROVED');
       const route = '/facebook-pages/' + page.id + '/disconnect';
       await http().patch(route).set('Cookie', cookie(other, 'MERCHANT')).expect(404);
-      await http().patch(route).set('Cookie', cookie(staff, 'STAFF')).expect(404);
+      await http().patch(route).set('Cookie', cookie(staff, 'STAFF')).expect(403);
       await http().patch(route).set('Cookie', cookie(id, role)).expect(200);
       expect(await getPage(metaId)).toMatchObject({ isActive: false, pageAccessTokenEncrypted: null, merchantId: merchant });
       expect(subscriptions.has(metaId)).toBe(false);
@@ -599,7 +724,69 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
     const company = await getPage('disconnect-company');
     const route = '/facebook-pages/' + company.id + '/disconnect';
     await http().patch(route).set('Cookie', cookie(merchant, 'MERCHANT')).expect(404);
-    await http().patch(route).set('Cookie', cookie(staff, 'STAFF')).expect(200);
+    await http().patch(route).set('Cookie', cookie(staff, 'STAFF')).expect(403);
+    await http().patch(route).set('Cookie', cookie(ceo, 'CEO')).expect(200);
     expect(await getPage('disconnect-company')).toMatchObject({ isActive: false, pageAccessTokenEncrypted: null, merchantId: null });
+  });
+
+  it('refreshes /auth/me grants and scopes a new role to Company Page management', async () => {
+    const owner = cookie(ceo, 'CEO');
+    const { body: role } = await http().post('/roles').set('Cookie', owner)
+      .send({ name: 'CUSTOMER_SERVICE' }).expect(201);
+    const userId = await createUser(role.name, 'custom-page-manager');
+    const access = cookie(userId, role.name);
+    const me = () => http().get('/auth/me').set('Cookie', access).expect(200);
+    const list = () => http().get('/facebook-pages').set('Cookie', access);
+    const start = () => http().get('/facebook/pages/connect').set('Cookie', access);
+    const catalog = await prisma.permission.findMany({
+      where: { slug: { in: Object.values(FacebookPagePermissions) } },
+    });
+    const assign = (slugs: string[]) => http().put('/roles/' + role.id + '/permissions')
+      .set('Cookie', owner).send({
+        permissionIds: catalog.filter(item => slugs.includes(item.slug)).map(item => item.id),
+      }).expect(200);
+    await http().get('/auth/me').expect(401);
+    expect((await me()).body).toMatchObject({ id: userId, role: role.name, roleId: role.id, permissions: [] });
+    await list().expect(403);
+    await assign([FacebookPagePermissions.view]);
+    await start().expect(403);
+    await connectPage('custom-merchant');
+    const foreign = await getPage('custom-merchant');
+    await credentials.review(foreign.id, ceo, 'APPROVED');
+    const visible = (await list().expect(200)).body.map((page: { id: string }) => page.id);
+    expect(visible).toContain('legacy-active');
+    expect(visible).not.toContain(foreign.id);
+    await http().get('/conversations/legacy-conversation/messages').set('Cookie', access).expect(404);
+
+    await assign(Object.values(FacebookPagePermissions));
+    expect((await me()).body.permissions.sort()).toEqual(Object.values(FacebookPagePermissions).sort());
+    const requests = '/facebook-pages/connection-requests';
+    await http().get(requests).set('Cookie', access).expect(403);
+    for (const action of ['approve', 'reject']) {
+      await http().patch(requests + '/' + foreign.id + '/' + action).set('Cookie', access).expect(403);
+    }
+    await http().patch('/facebook-pages/' + foreign.id + '/disconnect').set('Cookie', access).expect(404);
+    graphPages.push(
+      { id: foreign.metaPageId, name: 'Foreign', access_token: pageToken },
+      { id: 'custom-company', name: 'Company', access_token: pageToken },
+    );
+    for (const name of ['Company', 'Renewed']) {
+      graphPages[1].name = name;
+      const redirect = await start().expect(302);
+      const state = new URL(redirect.headers.location).searchParams.get('state');
+      const stateCookie = (redirect.headers['set-cookie'] as unknown as string[])[0].split(';')[0];
+      await http().get('/facebook/pages/connect/callback').query({ state, code: 'fixture-code' })
+        .set('Cookie', access + '; ' + stateCookie).expect(302).expect('Location', /connected=1&failed=1/);
+      expect(await getPage('custom-company')).toMatchObject({ merchantId: null, isActive: true, name });
+    }
+    const company = await getPage('custom-company');
+    const disconnect = () => http().patch('/facebook-pages/' + company.id + '/disconnect').set('Cookie', access);
+    await assign([]);
+    expect((await me()).body.permissions).toEqual([]);
+    await list().expect(403);
+    await start().expect(403);
+    await disconnect().expect(403);
+    await assign([FacebookPagePermissions.disconnect]);
+    await disconnect().expect(200);
   });
 });

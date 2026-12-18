@@ -6,6 +6,7 @@ import { AppService } from './app.service.js';
 import { StorageModule } from './common/assets/storage.module.js';
 import { PrismaModule } from './database/prisma.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
+import { AutomationModule } from './modules/automation/automation.module.js';
 import { ChatModule } from './modules/chat/chat.module.js';
 import { ConversationsModule } from './modules/conversations/conversations.module.js';
 import { FacebookPagesModule } from './modules/facebook-pages/facebook-pages.module.js';
@@ -36,6 +37,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     PrismaModule,
     StorageModule,
     AuthModule,
+    AutomationModule,
     ChatModule,
     ProductsModule,
     TicketsModule,

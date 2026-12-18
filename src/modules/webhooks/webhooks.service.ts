@@ -96,6 +96,18 @@ export class WebhooksService {
 
         for (const event of events) {
           const message = event?.message;
+          if (!message && event?.postback && channel === 'messaging'
+            && typeof event.sender?.id === 'string' && event.sender.id.trim()
+            && event.sender.id !== entry.id && event.recipient?.id === entry.id
+            && typeof event.postback.payload === 'string' && event.postback.payload.length > 0
+            && event.postback.payload.length <= 1000 && Number.isFinite(event.timestamp)
+            && !Number.isNaN(new Date(event.timestamp).getTime())) {
+            await this.messagesService.acceptMessengerPostback({
+              metaPageId: entry.id, customerPsid: event.sender.id, payload: event.postback.payload,
+              sentAt: new Date(event.timestamp),
+            });
+            continue;
+          }
           const ignoredReason = !message ? 'not_a_message'
             : message.is_echo || event.sender?.id === entry.id ? 'outgoing_message'
             : channel === 'standby' && event.recipient?.id !== entry.id ? 'wrong_recipient' : null;
@@ -124,6 +136,11 @@ export class WebhooksService {
             customerPsid: event.sender.id,
             metaMessageId: message.mid,
             text: typeof message.text === 'string' ? message.text : undefined,
+            ...(event.recipient?.id !== entry.id ? { automationEligible: false } : {}),
+            ...(channel === 'messaging' && event.recipient?.id === entry.id
+              && typeof message.quick_reply?.payload === 'string'
+              && message.quick_reply.payload.length <= 1000 && message.quick_reply.payload
+              ? { quickReplyPayload: message.quick_reply.payload } : {}),
             attachments: Array.isArray(message.attachments) ? message.attachments : undefined,
             sentAt,
           });

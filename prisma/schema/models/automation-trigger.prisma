@@ -1,0 +1,18 @@
+model AutomationTrigger {
+  id          String                  @id @default(cuid())
+  pageId      String
+  flowId      String
+  versionNo   Int                     @db.UnsignedInt
+  kind        AutomationTriggerKind
+  matchMode   AutomationKeywordMatch?
+  keyword     String?                 @db.VarChar(191)
+  matchKey    String                  @db.VarChar(64)
+  priority    Int                     @default(0)
+  entryNodeId String                  @db.VarChar(100)
+
+  version AutomationFlowVersion @relation(fields: [pageId, flowId, versionNo], references: [pageId, flowId, number], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([pageId, flowId, versionNo, matchKey])
+  @@index([pageId, kind, matchKey])
+  @@map("automation_triggers")
+}

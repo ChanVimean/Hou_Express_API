@@ -1,0 +1,8 @@
+enum AutomationSessionStatus {
+  RUNNING
+  PAUSED
+  HUMAN_HANDOVER
+  COMPLETED
+  CANCELLED
+  EXPIRED
+}

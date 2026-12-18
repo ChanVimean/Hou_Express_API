@@ -1,4 +1,35 @@
 import { PrismaClient } from '../../src/generated/prisma/client.js';
+import { AutomationPermissions, FacebookPagePermissions } from '../../src/common/constants/permission.constants.js';
+
+const pagePermissionSlugs = new Set<string>(Object.values(FacebookPagePermissions));
+const automationPermissionSlugs = new Set<string>(Object.values(AutomationPermissions));
+
+export function seedFacebookPagePermissions(prisma: PrismaClient) {
+  return seedInitialPermissions(prisma, pagePermissionSlugs);
+}
+
+export function seedAutomationPermissions(prisma: PrismaClient) {
+  return seedInitialPermissions(prisma, automationPermissionSlugs);
+}
+
+async function seedInitialPermissions(prisma: PrismaClient, slugs: ReadonlySet<string>) {
+  await prisma.$transaction(async (tx) => {
+    const ceo = await tx.role.findUnique({ where: { name: 'CEO' }, select: { id: true } });
+    if (!ceo) {
+      throw new Error('Create the CEO role before assigning initial permissions');
+    }
+    for (const permission of permissions) {
+      if (!slugs.has(permission.slug)) continue;
+      // The catalog row and initial grants commit together. Later runs leave grants alone.
+      const created = await tx.permission.createMany({ data: permission, skipDuplicates: true });
+      if (!created.count) continue;
+      const { id } = await tx.permission.findUniqueOrThrow({ where: { slug: permission.slug }, select: { id: true } });
+      await tx.rolePermission.create({
+        data: { roleId: ceo.id, permissionId: id },
+      });
+    }
+  });
+}
 
 const permissions = [
   // Members
@@ -39,6 +70,105 @@ const permissions = [
     name: 'Reply to Inbox',
     slug: 'inbox.reply',
     description: 'Reply to inbox conversations.',
+  },
+
+  // Facebook Pages
+  {
+    name: 'View Facebook Pages',
+    slug: FacebookPagePermissions.view,
+    description: 'View Facebook Pages and your own connection requests.',
+  },
+  {
+    name: 'Connect Facebook Pages',
+    slug: FacebookPagePermissions.connect,
+    description: 'Connect new Facebook Pages.',
+  },
+  {
+    name: 'Reconnect Facebook Pages',
+    slug: FacebookPagePermissions.reconnect,
+    description: 'Renew connections for existing Facebook Pages.',
+  },
+  {
+    name: 'Disconnect Facebook Pages',
+    slug: FacebookPagePermissions.disconnect,
+    description: 'Disconnect Facebook Pages the user can manage.',
+  },
+  {
+    name: 'Review Facebook Page Requests',
+    slug: FacebookPagePermissions.review,
+    description: 'View Merchant Page requests for CEO review.',
+  },
+  {
+    name: 'Approve Facebook Page Requests',
+    slug: FacebookPagePermissions.approve,
+    description: 'Allow the CEO to approve Merchant Page requests.',
+  },
+  {
+    name: 'Reject Facebook Page Requests',
+    slug: FacebookPagePermissions.reject,
+    description: 'Allow the CEO to reject Merchant Page requests.',
+  },
+
+  // Messenger Automation
+  {
+    name: 'View Automation Flows',
+    slug: AutomationPermissions.view,
+    description: 'View flows, versions, settings, readiness and media previews.',
+  },
+  {
+    name: 'Create Automation Flows',
+    slug: AutomationPermissions.create,
+    description: 'Create new automation flow drafts.',
+  },
+  {
+    name: 'Update Automation Flows',
+    slug: AutomationPermissions.update,
+    description: 'Edit drafts, triggers and flow names, and upload media.',
+  },
+  {
+    name: 'Archive Automation Flows',
+    slug: AutomationPermissions.delete,
+    description: 'Archive existing automation flows.',
+  },
+  {
+    name: 'Publish Automation Flows',
+    slug: AutomationPermissions.publish,
+    description: 'Publish new flow versions.',
+  },
+  {
+    name: 'Activate Automation Flows',
+    slug: AutomationPermissions.activate,
+    description: 'Activate or deactivate published flows.',
+  },
+  {
+    name: 'Manage Automation Settings',
+    slug: AutomationPermissions.settings,
+    description: 'Update Page automation and agent welcome settings.',
+  },
+  {
+    name: 'View Automation Templates',
+    slug: AutomationPermissions.templateView,
+    description: 'View templates in the Page library.',
+  },
+  {
+    name: 'Create Automation Templates',
+    slug: AutomationPermissions.templateCreate,
+    description: 'Create templates in the Page library.',
+  },
+  {
+    name: 'Update Automation Templates',
+    slug: AutomationPermissions.templateUpdate,
+    description: 'Edit existing templates.',
+  },
+  {
+    name: 'Archive Automation Templates',
+    slug: AutomationPermissions.templateDelete,
+    description: 'Archive existing templates.',
+  },
+  {
+    name: 'Copy Automation Templates',
+    slug: AutomationPermissions.templateCopy,
+    description: 'Copy a template to another eligible Page of the same owner.',
   },
 
   // Tickets
@@ -96,6 +226,8 @@ export async function seedPermissions(prisma: PrismaClient) {
 
   try {
     for (const permission of permissions) {
+      // These entries are seeded with their initial grants after roles exist.
+      if (pagePermissionSlugs.has(permission.slug) || automationPermissionSlugs.has(permission.slug)) continue;
       await prisma.permission.upsert({
         where: { slug: permission.slug },
         update: {},

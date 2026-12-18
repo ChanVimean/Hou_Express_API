@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { BadGatewayException, Logger, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { vi } from 'vitest';
+import { FacebookPagePermissions } from '../../../common/constants/permission.constants.js';
 import { FacebookPageCredentialService } from './facebook-page-credential.service.js';
 import { encryptPageToken } from './facebook-token-crypto.js';
 
@@ -13,7 +14,7 @@ function disconnectDatabase<T extends { facebookPage: object }>(prisma: T, role 
     $transaction: async (change: (tx: unknown) => unknown) => change({
       ...prisma,
       $queryRaw: (_sql: TemplateStringsArray, id: string) => id === 'page-row' ? [{ id }] : [],
-      user: { findFirst: async () => ({ id: 'staff-id', role: { name: role } }) },
+      user: { findFirst: async () => ({ id: 'staff-id', role: { name: role, permissions: Object.values(FacebookPagePermissions).map(slug => ({ permission: { slug } })) } }) },
     }),
   };
 }
@@ -66,7 +67,7 @@ describe('FacebookPageCredentialService', () => {
     };
     const service = new FacebookPageCredentialService(db as never, config as never);
     const graph = vi.fn().mockResolvedValueOnce(Response.json({ success: true }))
-      .mockResolvedValueOnce(Response.json({ data: [{ id: 'app-id', subscribed_fields: ['feed', 'messages', 'messaging_postbacks'] }] }));
+      .mockResolvedValueOnce(Response.json({ data: [{ id: 'app-id', subscribed_fields: ['feed', 'messages', 'messaging_postbacks', 'standby'] }] }));
     vi.stubGlobal('fetch', graph);
 
     if (merchant) {
@@ -81,7 +82,7 @@ describe('FacebookPageCredentialService', () => {
       'https://graph.facebook.com/v26.0/123/subscribed_apps',
       expect.objectContaining({
         method: 'POST',
-        body: JSON.stringify({ subscribed_fields: 'messages,messaging_postbacks,feed' }),
+        body: JSON.stringify({ subscribed_fields: 'messages,messaging_postbacks,feed,standby' }),
         headers: expect.objectContaining({ Authorization: 'Bearer page-token' }),
       }),
     );
@@ -274,7 +275,7 @@ describe('FacebookPageCredentialService', () => {
   });
 
   describe('subscription recovery', () => {
-    const fields = ['messages', 'messaging_postbacks', 'feed'];
+    const fields = ['messages', 'messaging_postbacks', 'feed', 'standby'];
     const transient = () => Response.json({ error: { code: 2 } }, { status: 500 });
 
     function setupConnect(merchant = false) {
@@ -313,12 +314,12 @@ describe('FacebookPageCredentialService', () => {
       expect(update).toHaveBeenCalledOnce();
     });
 
-    it('retries when another app has the full fields but this app lacks feed', async () => {
+    it.each(['feed', 'standby'])('retries when another app has the full fields but this app lacks %s', async missing => {
       const { connect, graph, update } = setupConnect();
       graph.mockResolvedValueOnce(transient())
         .mockResolvedValueOnce(Response.json({ data: [
           { id: 'other-app', subscribed_fields: fields },
-          { id: 'app-id', subscribed_fields: fields.slice(0, 2) },
+          { id: 'app-id', subscribed_fields: fields.filter(field => field !== missing) },
         ] }))
         .mockResolvedValueOnce(Response.json({ success: true }))
         .mockResolvedValueOnce(Response.json({ data: [{ id: 'app-id', subscribed_fields: fields }] }));

@@ -1,6 +1,7 @@
 import { BadGatewayException, BadRequestException, ConflictException, ForbiddenException, Logger } from '@nestjs/common';
 import { createHmac } from 'node:crypto';
 import { vi } from 'vitest';
+import { FacebookPagePermissions } from '../../../common/constants/permission.constants.js';
 import { FacebookOAuthController } from './facebook-oauth.controller.js';
 import { FacebookOAuthService } from './facebook-oauth.service.js';
 
@@ -19,7 +20,8 @@ describe('FacebookOAuthService', () => {
       },
       getOrThrow: (key: string) => config.get(key),
     };
-    const findFirst = vi.fn().mockResolvedValue({ id: 'user-1', role: { name: role } });
+    const permissions = Object.values(FacebookPagePermissions).map(slug => ({ permission: { slug } }));
+    const findFirst = vi.fn().mockResolvedValue({ id: 'user-1', role: { name: role, permissions } });
     const saveConnectedPage = vi.fn().mockResolvedValue(true);
     const service = new FacebookOAuthService(config as never, { saveConnectedPage } as never, { user: { findFirst } } as never);
     const fetchMeta = vi.fn().mockImplementation(async (url: URL) => {
@@ -130,13 +132,14 @@ describe('FacebookOAuthService', () => {
     await expect(service.complete('fixture-code', state, 'other-user')).rejects.toBeInstanceOf(ForbiddenException);
     findFirst.mockResolvedValueOnce(null);
     await expect(service.complete('fixture-code', state, 'user-1')).rejects.toBeInstanceOf(ForbiddenException);
-    findFirst.mockResolvedValue({ id: 'user-1', role: { name: 'CEO' } });
+    findFirst.mockResolvedValue({ id: 'user-1', role: { name: 'CEO', permissions: [] } });
     await expect(service.complete('fixture-code', state, 'user-1')).rejects.toBeInstanceOf(ForbiddenException);
     expect(fetchMeta).not.toHaveBeenCalled();
   });
 
-  it('refuses OAuth initiation for staff', async () => {
-    const { service } = setup('STAFF');
+  it('refuses OAuth initiation for staff without a connection grant', async () => {
+    const { service, findFirst } = setup('STAFF');
+    findFirst.mockResolvedValue({ id: 'user-1', role: { name: 'STAFF', permissions: [] } });
     await expect(service.authorizationUrl('user-1')).rejects.toBeInstanceOf(ForbiddenException);
   });
 

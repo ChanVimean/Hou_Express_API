@@ -32,9 +32,10 @@ describe('Facebook webhooks', () => {
     const debug = vi.spyOn(Logger.prototype, 'debug').mockImplementation(() => {});
     const comments = new FacebookCommentsService();
     const saveIncomingMessage = vi.fn().mockResolvedValue({ status: 'IGNORED' });
+    const acceptMessengerPostback = vi.fn().mockResolvedValue(undefined);
     const webhooks = new WebhooksService(
       new ConfigService(),
-      { saveIncomingMessage } as unknown as MessagesService,
+      { saveIncomingMessage, acceptMessengerPostback } as unknown as MessagesService,
       comments,
     );
     const controller = new WebhooksController(webhooks);
@@ -43,8 +44,25 @@ describe('Facebook webhooks', () => {
       const signature = 'sha256=' + createHmac('sha256', valid ? secret : 'wrong').update(rawBody).digest('hex');
       return controller.receiveWebhook({ rawBody } as Parameters<typeof controller.receiveWebhook>[0], signature, body);
     }
-    return { debug, receive, saveIncomingMessage, comments };
+    return { debug, receive, saveIncomingMessage, acceptMessengerPostback, comments };
   }
+
+  it('passes signed quick replies and postbacks to intake and excludes echoes and Page authors', async () => {
+    const { receive, saveIncomingMessage, acceptMessengerPostback } = setup();
+    const event = { sender: { id: '400' }, recipient: { id: '100' }, timestamp: createdTime * 1000 };
+    await receive({ object: 'page', entry: [{ id: '100', time: createdTime, messaging: [
+      { ...event, message: { mid: 'quick', quick_reply: { payload: 'quick-action' } } },
+      { ...event, postback: { payload: 'button-action' } },
+      { ...event, message: { mid: 'echo', is_echo: true } },
+      { ...event, sender: { id: '100' }, postback: { payload: 'page-action' } },
+    ], standby: [{ ...event, postback: { payload: 'standby-action' } }] }] });
+    expect(saveIncomingMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      metaMessageId: 'quick', quickReplyPayload: 'quick-action',
+    }));
+    expect(acceptMessengerPostback).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      metaPageId: '100', customerPsid: '400', payload: 'button-action',
+    }));
+  });
 
   it('reports a signed Messenger-only delivery without comment data', async () => {
     const { debug, receive, saveIncomingMessage } = setup();

@@ -24,6 +24,13 @@ model Conversation {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  automationEpoch      BigInt                @default(0) @db.UnsignedBigInt
+  automationPausedAt   DateTime?             @db.DateTime(3)
+  automationSessions   AutomationSession[]
+  agentClaims          AgentClaim[]
+  automationExecutions AutomationExecution[]
+
+  @@unique([pageId, id])
   @@unique([pageId, customerPsid])
   @@index([pageId, lastMessageAt])
   @@index([pageId, status])

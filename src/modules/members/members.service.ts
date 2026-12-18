@@ -1,11 +1,14 @@
 
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 
 import * as bcrypt from 'bcrypt';
+import { AutomationPermissions, FacebookPagePermissions } from '../../common/constants/permission.constants.js';
+import { UserRoles } from '../../common/constants/role.constants.js';
 
 import { PrismaService } from '../../database/prisma.service.js';
 import { Prisma } from '../../generated/prisma/client.js';
@@ -19,9 +22,41 @@ import { UpdateMemberStatusDto } from './dto/update-member-status.dto.js';
 export class MembersService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private async requireMemberMutationAccess(actorId: string, roleIds: string[]) {
+    const actor = await this.prisma.user.findFirst({
+      where: { id: actorId, status: 1 },
+      select: { role: { select: {
+        name: true,
+        permissions: {
+          where: { permission: { slug: FacebookPagePermissions.view } },
+          select: { permissionId: true },
+        },
+      } } },
+    });
+    if (actor?.role.name === UserRoles.CEO) return;
+    if (!actor || ![UserRoles.ADMIN, UserRoles.SUPERVISOR, UserRoles.DEPARTMENT_MANAGER].some(role => role === actor.role.name)) {
+      throw new ForbiddenException('Member management is not authorized');
+    }
+    const protectedPermissions = [...Object.values(AutomationPermissions), ...Object.values(FacebookPagePermissions)].filter(
+      slug => slug !== FacebookPagePermissions.view || !actor.role.permissions.length,
+    );
+    const protectedRole = await this.prisma.role.findFirst({
+      where: {
+        id: { in: roleIds },
+        OR: [
+          { name: { in: [UserRoles.CEO, UserRoles.MERCHANT] } },
+          { permissions: { some: { permission: { slug: { in: protectedPermissions } } } } },
+        ],
+      },
+      select: { id: true },
+    });
+    if (protectedRole) throw new ForbiddenException('Only the CEO can manage members with this role');
+  }
+
   // ===================== CREATE MEMBER =====================
 
-  async create(dto: CreateMemberDto) {
+  async create(dto: CreateMemberDto, actorId: string) {
+    await this.requireMemberMutationAccess(actorId, [dto.roleId]);
     const email = dto.email.trim().toLowerCase();
 
     const existingUser = await this.prisma.user.findUnique({
@@ -226,7 +261,7 @@ export class MembersService {
 
   // ===================== UPDATE MEMBER =====================
 
-  async update(id: string, dto: UpdateMemberDto) {
+  async update(id: string, dto: UpdateMemberDto, actorId: string) {
     const existingMember = await this.prisma.user.findUnique({
       where: { id },
     });
@@ -234,6 +269,7 @@ export class MembersService {
     if (!existingMember) {
       throw new NotFoundException('Member not found');
     }
+    await this.requireMemberMutationAccess(actorId, [existingMember.roleId, dto.roleId ?? existingMember.roleId]);
 
     // Check duplicate email.
     if (dto.email !== undefined) {
@@ -289,7 +325,7 @@ export class MembersService {
 
     try {
       const updatedMember = await this.prisma.user.update({
-        where: { id },
+        where: { id, roleId: existingMember.roleId },
         data: updateData,
         select: {
           id: true,
@@ -322,7 +358,7 @@ export class MembersService {
 
   // ===================== UPDATE MEMBER STATUS =====================
 
-  async updateStatus(id: string, dto: UpdateMemberStatusDto) {
+  async updateStatus(id: string, dto: UpdateMemberStatusDto, actorId: string) {
     const member = await this.prisma.user.findUnique({
       where: { id },
     });
@@ -330,9 +366,10 @@ export class MembersService {
     if (!member) {
       throw new NotFoundException('Member not found');
     }
+    await this.requireMemberMutationAccess(actorId, [member.roleId]);
 
     const updatedMember = await this.prisma.user.update({
-      where: { id },
+      where: { id, roleId: member.roleId },
       data: {
         status: dto.status,
       },
@@ -363,10 +400,13 @@ export class MembersService {
 
   // ===================== DELETE MEMBER =====================
 
-  async remove(id: string) {
+  async remove(id: string, actorId: string) {
+    const target = await this.prisma.user.findUnique({ where: { id }, select: { roleId: true } });
+    if (!target) throw new NotFoundException('Member not found');
+    await this.requireMemberMutationAccess(actorId, [target.roleId]);
     try {
       const member = await this.prisma.user.delete({
-        where: { id },
+        where: { id, roleId: target.roleId },
         select: {
           id: true,
           name: true,
