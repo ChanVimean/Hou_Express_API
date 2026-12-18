@@ -646,6 +646,22 @@ export class TicketsService {
         );
     }
 
+    const search = query.search?.trim();
+    if (search) {
+      const matchingActors = await this.prisma.user.findMany({
+        where: { name: { contains: search } },
+        select: { id: true },
+      });
+
+      where.OR = [
+        { actionBy: { in: matchingActors.map((actor) => actor.id) } },
+        { ticket: { is: { ticketNumber: { contains: search } } } },
+        { ticket: { is: { description: { contains: search } } } },
+        { ticket: { is: { requester: { is: { name: { contains: search } } } } } },
+        { ticket: { is: { category: { is: { name: { contains: search } } } } } },
+      ];
+    }
+
     const [history, total] = await Promise.all([
       this.prisma.ticketStatusHistory.findMany({
         where,
@@ -672,8 +688,20 @@ export class TicketsService {
       this.prisma.ticketStatusHistory.count({ where }),
     ]);
 
+    const actorIds = [...new Set(history.map((record) => record.actionBy))];
+    const actors = actorIds.length
+      ? await this.prisma.user.findMany({
+          where: { id: { in: actorIds } },
+          select: { id: true, name: true },
+        })
+      : [];
+    const actorNames = new Map(actors.map((actor) => [actor.id, actor.name]));
+
     return {
-      data: history,
+      data: history.map((record) => ({
+        ...record,
+        actionByName: actorNames.get(record.actionBy) ?? null,
+      })),
       meta: {
         total,
         page,

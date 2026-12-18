@@ -133,4 +133,49 @@ describe('TicketsService attachments', () => {
     expect(result.path).toContain(storage);
     await expect(service.getAttachment(created.ticket.attachments[0].id, { userId: 'other-user', role: 'STAFF' } as any)).rejects.toThrow();
   });
+
+  it('returns actor display names using a batched lookup and searches by actor name', async () => {
+    const record = {
+      id: 128,
+      ticketId: 13,
+      action: 'APPROVED',
+      actionBy: 'actor-1',
+      comment: null,
+      createdAt: new Date('2026-12-17T17:23:47.000Z'),
+      ticket: {
+        ticketNumber: 'TICK-2026-013',
+        category: { name: 'Office' },
+        requester: { id: 'requester-1', name: 'Test CEO' },
+      },
+    };
+    prisma.ticketStatusHistory = {
+      findMany: vi.fn().mockResolvedValue([record]),
+      count: vi.fn().mockResolvedValue(1),
+    };
+    prisma.user = {
+      findMany: vi.fn().mockResolvedValue([{ id: 'actor-1', name: 'Test CEO' }]),
+    };
+
+    const result = await service.getActionHistory(
+      { page: 1, limit: 10, search: 'Test CEO' } as any,
+      { userId: 'viewer-1', role: 'ADMIN' } as any,
+    );
+
+    expect(prisma.user.findMany).toHaveBeenCalledTimes(2);
+    expect(prisma.user.findMany).toHaveBeenLastCalledWith({
+      where: { id: { in: ['actor-1'] } },
+      select: { id: true, name: true },
+    });
+    expect(prisma.ticketStatusHistory.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          OR: expect.arrayContaining([{ actionBy: { in: ['actor-1'] } }]),
+        }),
+      }),
+    );
+    expect(result.data[0]).toMatchObject({
+      actionBy: 'actor-1',
+      actionByName: 'Test CEO',
+    });
+  });
 });
