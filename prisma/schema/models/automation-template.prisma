@@ -15,10 +15,10 @@ model AutomationTemplate {
   createdAt     DateTime  @default(now()) @db.DateTime(3)
   updatedAt     DateTime  @updatedAt @db.DateTime(3)
 
-  flows     AutomationFlow[]
-  sourcePage FacebookPage? @relation("AutomationTemplateSourcePage", fields: [sourcePageId], references: [id], onDelete: SetNull)
-  createdBy User?            @relation("AutomationTemplateCreator", fields: [createdById], references: [id], onDelete: SetNull)
-  updatedBy User?            @relation("AutomationTemplateEditor", fields: [updatedById], references: [id], onDelete: SetNull)
+  flows      AutomationFlow[]
+  sourcePage FacebookPage?    @relation("AutomationTemplateSourcePage", fields: [sourcePageId], references: [id], onDelete: SetNull)
+  createdBy  User?            @relation("AutomationTemplateCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  updatedBy  User?            @relation("AutomationTemplateEditor", fields: [updatedById], references: [id], onDelete: SetNull)
 
   @@unique([ownerKey, key])
   @@index([ownerKey, archivedAt, name])

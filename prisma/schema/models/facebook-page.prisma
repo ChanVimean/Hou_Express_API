@@ -24,9 +24,9 @@ model FacebookPage {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  automationSettings AutomationSettings?
-  automationFlows    AutomationFlow[]
-  automationMedia    AutomationMedia[]
+  automationSettings         AutomationSettings?
+  automationFlows            AutomationFlow[]
+  automationMedia            AutomationMedia[]
   sourcedAutomationTemplates AutomationTemplate[] @relation("AutomationTemplateSourcePage")
 
   @@index([merchantId, connectionStatus, isActive])
