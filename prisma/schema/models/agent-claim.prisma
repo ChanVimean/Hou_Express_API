@@ -1,13 +1,13 @@
 model AgentClaim {
-  id                String   @id @default(cuid())
+  id                String             @id @default(cuid())
   pageId            String
   conversationId    String
-  agentId           String   @db.Char(36)
-  activeSlot        Int?     @default(1) @db.UnsignedTinyInt
+  agentId           String             @db.Char(36)
+  activeSlot        Int?               @default(1) @db.UnsignedTinyInt
   welcomeStatus     AgentWelcomeStatus
-  providerMessageId String?  @unique
-  createdAt         DateTime @default(now()) @db.DateTime(3)
-  updatedAt         DateTime @updatedAt @db.DateTime(3)
+  providerMessageId String?            @unique
+  createdAt         DateTime           @default(now()) @db.DateTime(3)
+  updatedAt         DateTime           @updatedAt @db.DateTime(3)
 
   conversation Conversation @relation(fields: [pageId, conversationId], references: [pageId, id], onDelete: Cascade)
 
