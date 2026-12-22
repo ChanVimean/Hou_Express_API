@@ -14,7 +14,10 @@ import {
   assertAutomationMedia,
   copyAutomationMedia,
 } from './automation-media.service.js';
-import { requireAutomationPage, withAutomationPage } from './automation-page-access.js';
+import {
+  requireAutomationPage,
+  withAutomationPage,
+} from './automation-page-access.js';
 import type {
   AutomationTemplateListQuery,
   CopyTemplateDto,
@@ -141,8 +144,12 @@ export class AutomationTemplatesService {
         const ownerKey = ownerForPage(await pageOwnership(tx, input.pageId));
         let sourcePageId: string | null = null;
         if (input.sourcePageId !== undefined) {
-          await tx.$queryRaw`SELECT id FROM facebook_pages WHERE id = ${input.sourcePageId} FOR SHARE`;
-          const source = await requireAutomationPage(tx, input.sourcePageId, actor);
+          await tx.$queryRaw`SELECT id FROM facebook_pages WHERE id = ${input.sourcePageId} LOCK IN SHARE MODE`;
+          const source = await requireAutomationPage(
+            tx,
+            input.sourcePageId,
+            actor,
+          );
           if (ownerForPage(source) !== ownerKey)
             throw new NotFoundException('Source Page not found');
           sourcePageId = (await pageOwnership(tx, input.sourcePageId)).id;
@@ -240,7 +247,11 @@ export class AutomationTemplatesService {
             template.sourcePageId &&
             addsAutomationMedia(draft.graph, previous)
           ) {
-            const source = await requireAutomationPage(tx, template.sourcePageId, actor);
+            const source = await requireAutomationPage(
+              tx,
+              template.sourcePageId,
+              actor,
+            );
             if (ownerForPage(source) !== ownerKey)
               throw new NotFoundException('Source Page not found');
           }
@@ -313,7 +324,7 @@ export class AutomationTemplatesService {
       async (tx) => {
         const target = await pageOwnership(tx, input.pageId);
         const ownerKey = ownerForPage(target);
-        await tx.$queryRaw`SELECT id FROM automation_templates WHERE id = ${templateId} AND ownerKey = ${ownerKey} FOR SHARE`;
+        await tx.$queryRaw`SELECT id FROM automation_templates WHERE id = ${templateId} AND ownerKey = ${ownerKey} LOCK IN SHARE MODE`;
         const template = await activeTemplate(tx, templateId, ownerKey);
         if (template.sourcePageId === target.id) {
           throw new ConflictException({

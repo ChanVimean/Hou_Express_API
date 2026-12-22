@@ -66,7 +66,7 @@ export class AttachmentsService {
     await this.messages.getAuthorizedConversation(
       message.conversationId,
       agentId,
-      { allowClosed: true },
+      { allowClosed: true, access: 'view' },
     );
 
     const mimeType = this.getAttachmentMimeType(attachment);

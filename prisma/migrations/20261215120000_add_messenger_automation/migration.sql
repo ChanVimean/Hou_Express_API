@@ -268,7 +268,7 @@ ALTER TABLE automation_sessions ADD CONSTRAINT automation_session_active_slot_ch
 );
 ALTER TABLE automation_executions
   ADD CONSTRAINT automation_execution_event_shape_chk CHECK (
-    REGEXP_LIKE(eventKey, '^[0-9a-f]{64}$', 'c')
+    eventKey REGEXP BINARY '^[0-9a-f]{64}$'
     AND (actionPayload IS NULL OR CHAR_LENGTH(actionPayload) > 0)
     AND (source <> 'MESSENGER_POSTBACK' OR actionPayload IS NOT NULL)
   ),
@@ -279,7 +279,7 @@ ALTER TABLE automation_executions
 ALTER TABLE automation_triggers ADD CONSTRAINT automation_trigger_shape_chk CHECK (
   (kind = 'DEFAULT_REPLY' AND matchMode IS NULL AND keyword IS NULL AND BINARY matchKey = 'default')
   OR (kind = 'KEYWORD' AND matchMode IS NOT NULL AND keyword IS NOT NULL
-      AND CHAR_LENGTH(keyword) > 0 AND REGEXP_LIKE(matchKey, '^[0-9a-f]{64}$', 'c'))
+      AND CHAR_LENGTH(keyword) > 0 AND matchKey  REGEXP BINARY '^[0-9a-f]{64}$')
 );
 ALTER TABLE automation_jobs
   ADD CONSTRAINT automation_job_attempts_chk CHECK (maxAttempts >= 1 AND attemptCount <= maxAttempts),
@@ -352,7 +352,7 @@ CREATE TRIGGER automation_trigger_bi BEFORE INSERT ON automation_triggers FOR EA
 BEGIN
   DECLARE sealed DATETIME(3);
   SELECT v.sealedAt INTO sealed FROM automation_flow_versions v
-    WHERE v.pageId = NEW.pageId AND v.flowId = NEW.flowId AND v.number = NEW.versionNo FOR SHARE;
+    WHERE v.pageId = NEW.pageId AND v.flowId = NEW.flowId AND v.number = NEW.versionNo LOCK IN SHARE MODE;
   IF sealed IS NOT NULL THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Published trigger cannot be changed';
   END IF;
@@ -365,7 +365,7 @@ BEGIN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Trigger version cannot change';
   END IF;
   SELECT v.sealedAt INTO sealed FROM automation_flow_versions v
-    WHERE v.pageId = OLD.pageId AND v.flowId = OLD.flowId AND v.number = OLD.versionNo FOR SHARE;
+    WHERE v.pageId = OLD.pageId AND v.flowId = OLD.flowId AND v.number = OLD.versionNo LOCK IN SHARE MODE;
   IF sealed IS NOT NULL THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Published trigger cannot be changed';
   END IF;
@@ -375,7 +375,7 @@ CREATE TRIGGER automation_trigger_bd BEFORE DELETE ON automation_triggers FOR EA
 BEGIN
   DECLARE sealed DATETIME(3);
   SELECT v.sealedAt INTO sealed FROM automation_flow_versions v
-    WHERE v.pageId = OLD.pageId AND v.flowId = OLD.flowId AND v.number = OLD.versionNo FOR SHARE;
+    WHERE v.pageId = OLD.pageId AND v.flowId = OLD.flowId AND v.number = OLD.versionNo LOCK IN SHARE MODE;
   IF sealed IS NOT NULL THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Published trigger cannot be changed';
   END IF;
@@ -388,7 +388,7 @@ BEGIN
   END IF;
   IF NEW.publishedVersionNo IS NOT NULL AND NOT EXISTS (SELECT 1 FROM automation_flow_versions v
     WHERE v.pageId = NEW.pageId AND v.flowId = NEW.id AND v.number = NEW.publishedVersionNo
-      AND v.sealedAt IS NOT NULL FOR SHARE) THEN
+      AND v.sealedAt IS NOT NULL LOCK IN SHARE MODE) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Current automation version must be sealed';
   END IF;
 END;
@@ -400,7 +400,7 @@ BEGIN
   END IF;
   IF NEW.versionNo IS NOT NULL AND NOT EXISTS (SELECT 1 FROM automation_flow_versions v
     WHERE v.pageId = NEW.pageId AND v.flowId = NEW.flowId AND v.number = NEW.versionNo
-      AND v.sealedAt IS NOT NULL FOR SHARE) THEN
+      AND v.sealedAt IS NOT NULL LOCK IN SHARE MODE) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Session requires a sealed version';
   END IF;
 END;
@@ -412,7 +412,7 @@ BEGIN
   END IF;
   IF NEW.publishedVersionNo IS NOT NULL AND NOT EXISTS (SELECT 1 FROM automation_flow_versions v
     WHERE v.pageId = NEW.pageId AND v.flowId = NEW.id AND v.number = NEW.publishedVersionNo
-      AND v.sealedAt IS NOT NULL FOR SHARE) THEN
+      AND v.sealedAt IS NOT NULL LOCK IN SHARE MODE) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Current automation version must be sealed';
   END IF;
 END;
@@ -427,7 +427,7 @@ BEGIN
   END IF;
   IF NEW.versionNo IS NOT NULL AND NOT EXISTS (SELECT 1 FROM automation_flow_versions v
     WHERE v.pageId = NEW.pageId AND v.flowId = NEW.flowId AND v.number = NEW.versionNo
-      AND v.sealedAt IS NOT NULL FOR SHARE) THEN
+      AND v.sealedAt IS NOT NULL LOCK IN SHARE MODE) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Session requires a sealed version';
   END IF;
   IF NEW.pageId <> OLD.pageId OR NEW.conversationId <> OLD.conversationId
@@ -461,7 +461,7 @@ END;
 CREATE TRIGGER automation_settings_bd BEFORE DELETE ON automation_settings FOR EACH ROW
 BEGIN
   IF EXISTS (SELECT 1 FROM automation_executions e WHERE e.pageId = OLD.pageId
-    AND e.status IN ('QUEUED', 'RUNNING', 'RETRY_WAIT', 'NEEDS_REVIEW') FOR SHARE) THEN
+    AND e.status IN ('QUEUED', 'RUNNING', 'RETRY_WAIT', 'NEEDS_REVIEW') LOCK IN SHARE MODE) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Settle pending automation before deleting settings';
   END IF;
 END;
@@ -475,19 +475,19 @@ BEGIN
   IF NEW.source = 'MESSENGER_MESSAGE' AND NOT EXISTS (
     SELECT 1 FROM messages m WHERE m.id = NEW.inboundMessageId AND m.conversationId = NEW.conversationId
       AND m.senderType = 'CUSTOMER' AND BINARY SHA2(m.metaMessageId, 256) = BINARY NEW.eventKey
-    FOR SHARE
+    LOCK IN SHARE MODE
   ) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Messenger receipt must reference the matching inbound message';
   END IF;
   IF NEW.versionNo IS NOT NULL AND NOT EXISTS (SELECT 1 FROM automation_flow_versions v
     WHERE v.pageId = NEW.pageId AND v.flowId = NEW.flowId AND v.number = NEW.versionNo
-      AND v.sealedAt IS NOT NULL FOR SHARE) THEN
+      AND v.sealedAt IS NOT NULL LOCK IN SHARE MODE) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Execution requires a sealed version';
   END IF;
   IF NEW.sessionId IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM automation_sessions h WHERE h.id = NEW.sessionId AND h.pageId = NEW.pageId
       AND h.conversationId = NEW.conversationId AND h.flowId <=> NEW.flowId AND h.versionNo <=> NEW.versionNo
-    FOR SHARE
+    LOCK IN SHARE MODE
   ) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Execution version does not match its session';
   END IF;
@@ -504,8 +504,8 @@ BEGIN
       AND a.runEpoch = NEW.pageEpoch AND c.automationEpoch = NEW.conversationEpoch
       AND NOT EXISTS (SELECT 1 FROM automation_sessions h
         WHERE h.pageId = p.id AND h.conversationId = c.id AND h.activeSlot = 1
-          AND h.status IN ('PAUSED', 'HUMAN_HANDOVER') FOR SHARE)
-    FOR SHARE
+          AND h.status IN ('PAUSED', 'HUMAN_HANDOVER') LOCK IN SHARE MODE)
+    LOCK IN SHARE MODE
   ) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Automation intake is disabled or stale';
   END IF;
@@ -519,13 +519,13 @@ BEGIN
   END IF;
   IF NEW.versionNo IS NOT NULL AND NOT EXISTS (SELECT 1 FROM automation_flow_versions v
     WHERE v.pageId = NEW.pageId AND v.flowId = NEW.flowId AND v.number = NEW.versionNo
-      AND v.sealedAt IS NOT NULL FOR SHARE) THEN
+      AND v.sealedAt IS NOT NULL LOCK IN SHARE MODE) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Execution requires a sealed version';
   END IF;
   IF NEW.sessionId IS NOT NULL AND NOT EXISTS (
     SELECT 1 FROM automation_sessions h WHERE h.id = NEW.sessionId AND h.pageId = NEW.pageId
       AND h.conversationId = NEW.conversationId AND h.flowId <=> NEW.flowId AND h.versionNo <=> NEW.versionNo
-    FOR SHARE
+    LOCK IN SHARE MODE
   ) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Execution version does not match its session';
   END IF;
@@ -554,7 +554,7 @@ BEGIN
     END IF;
     IF NOT (NEW.leaseToken <=> OLD.leaseToken) AND EXISTS (
       SELECT 1 FROM automation_jobs j WHERE j.pageId = NEW.pageId AND j.executionId = NEW.id
-        AND j.status IN ('DISPATCHING', 'NEEDS_REVIEW') FOR SHARE
+        AND j.status IN ('DISPATCHING', 'NEEDS_REVIEW') LOCK IN SHARE MODE
     ) THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Reconcile the interrupted outbound dispatch before claiming';
     END IF;
@@ -568,8 +568,8 @@ BEGIN
         AND a.runEpoch = NEW.pageEpoch AND c.automationEpoch = NEW.conversationEpoch
         AND NOT EXISTS (SELECT 1 FROM automation_sessions h
           WHERE h.pageId = p.id AND h.conversationId = c.id AND h.activeSlot = 1
-            AND h.status IN ('PAUSED', 'HUMAN_HANDOVER') FOR SHARE)
-      FOR SHARE
+            AND h.status IN ('PAUSED', 'HUMAN_HANDOVER') LOCK IN SHARE MODE)
+      LOCK IN SHARE MODE
     ) THEN
       SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Queued automation cannot run after a pause or handover';
     END IF;
@@ -582,7 +582,7 @@ BEGIN
   IF NEW.status IN ('SUCCEEDED', 'SKIPPED', 'FAILED', 'RETRY_WAIT')
      AND NEW.status <> OLD.status AND EXISTS (
        SELECT 1 FROM automation_jobs j WHERE j.pageId = NEW.pageId AND j.executionId = NEW.id
-         AND j.status IN ('DISPATCHING', 'NEEDS_REVIEW') FOR SHARE
+         AND j.status IN ('DISPATCHING', 'NEEDS_REVIEW') LOCK IN SHARE MODE
      ) THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Settle unresolved outbound dispatch first';
   END IF;
@@ -634,10 +634,10 @@ BEGIN
                  AND a.runEpoch = e.pageEpoch AND c.automationEpoch = e.conversationEpoch
                  AND NOT EXISTS (SELECT 1 FROM automation_sessions h
                    WHERE h.pageId = p.id AND h.conversationId = c.id AND h.activeSlot = 1
-                     AND h.status IN ('PAUSED', 'HUMAN_HANDOVER') FOR SHARE)
-               FOR SHARE
+                     AND h.status IN ('PAUSED', 'HUMAN_HANDOVER') LOCK IN SHARE MODE)
+               LOCK IN SHARE MODE
              )
-           FOR SHARE
+           LOCK IN SHARE MODE
          ) THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Outbound dispatch requires a fresh valid lease and due job';
       END IF;

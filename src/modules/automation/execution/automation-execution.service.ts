@@ -221,10 +221,13 @@ export class AutomationExecutionService {
   ) {}
 
   private sessionDeadline(now: Date, direction = 1) {
-    const configured = Number(process.env.MESSENGER_AUTOMATION_SESSION_IDLE_MINUTES);
-    const minutes = Number.isInteger(configured) && configured > 0 && configured <= 1440
-      ? configured
-      : DEFAULT_SESSION_IDLE_MINUTES;
+    const configured = Number(
+      process.env.MESSENGER_AUTOMATION_SESSION_IDLE_MINUTES,
+    );
+    const minutes =
+      Number.isInteger(configured) && configured > 0 && configured <= 1440
+        ? configured
+        : DEFAULT_SESSION_IDLE_MINUTES;
     return new Date(now.getTime() + direction * minutes * 60_000);
   }
 
@@ -245,17 +248,27 @@ export class AutomationExecutionService {
     pageId: string,
     conversationId: string,
   ) {
-    return Boolean(await tx.automationExecution.findFirst({
-      where: {
-        pageId,
-        conversationId,
-        OR: [
-          { status: { in: ['QUEUED', 'RUNNING', 'RETRY_WAIT', 'NEEDS_REVIEW'] } },
-          { jobs: { some: { status: { in: ['DISPATCHING', 'NEEDS_REVIEW'] } } } },
-        ],
-      },
-      select: { id: true },
-    }));
+    return Boolean(
+      await tx.automationExecution.findFirst({
+        where: {
+          pageId,
+          conversationId,
+          OR: [
+            {
+              status: {
+                in: ['QUEUED', 'RUNNING', 'RETRY_WAIT', 'NEEDS_REVIEW'],
+              },
+            },
+            {
+              jobs: {
+                some: { status: { in: ['DISPATCHING', 'NEEDS_REVIEW'] } },
+              },
+            },
+          ],
+        },
+        select: { id: true },
+      }),
+    );
   }
 
   // The caller holds the conversation lock used by intake, dispatch and handover.
@@ -266,9 +279,13 @@ export class AutomationExecutionService {
     now: Date,
   ): Promise<'none' | 'expired' | 'pending'> {
     const where = { ...this.idleSessions(now), pageId, conversationId };
-    const session = await tx.automationSession.findFirst({ where, select: { id: true } });
+    const session = await tx.automationSession.findFirst({
+      where,
+      select: { id: true },
+    });
     if (!session) return 'none';
-    if (await this.hasPendingDelivery(tx, pageId, conversationId)) return 'pending';
+    if (await this.hasPendingDelivery(tx, pageId, conversationId))
+      return 'pending';
     await tx.automationSession.update({
       where: { id: session.id },
       data: { status: 'EXPIRED', activeSlot: null, endedAt: now },
@@ -281,18 +298,27 @@ export class AutomationExecutionService {
       where: {
         ...this.idleSessions(now),
         pageId: scope.pageId,
-        ...(scope.conversationIds && { conversationId: { in: scope.conversationIds } }),
-        executions: { none: { status: { in: ['QUEUED', 'RUNNING', 'RETRY_WAIT', 'NEEDS_REVIEW'] } } },
+        ...(scope.conversationIds && {
+          conversationId: { in: scope.conversationIds },
+        }),
+        executions: {
+          none: {
+            status: { in: ['QUEUED', 'RUNNING', 'RETRY_WAIT', 'NEEDS_REVIEW'] },
+          },
+        },
       },
       select: { pageId: true, conversationId: true },
       orderBy: { expiresAt: 'asc' },
       take: 20,
     });
     for (const { pageId, conversationId } of sessions) {
-      await this.prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT id FROM conversations WHERE pageId = ${pageId} AND id = ${conversationId} FOR UPDATE`;
-        await this.expireIdleSession(tx, pageId, conversationId, now);
-      }, { isolationLevel: 'ReadCommitted' });
+      await this.prisma.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM conversations WHERE pageId = ${pageId} AND id = ${conversationId} FOR UPDATE`;
+          await this.expireIdleSession(tx, pageId, conversationId, now);
+        },
+        { isolationLevel: 'ReadCommitted' },
+      );
     }
   }
 
@@ -324,8 +350,14 @@ export class AutomationExecutionService {
             triggers: {
               orderBy: [{ priority: 'desc' }, { id: 'asc' }],
               select: {
-                id: true, entryNodeId: true, kind: true,
-                flowId: true, versionNo: true, keyword: true, matchMode: true, priority: true,
+                id: true,
+                entryNodeId: true,
+                kind: true,
+                flowId: true,
+                versionNo: true,
+                keyword: true,
+                matchMode: true,
+                priority: true,
               },
             },
           },
@@ -334,12 +366,20 @@ export class AutomationExecutionService {
     });
     const version = flow?.publishedVersion;
     if (!version?.triggers.length) return { kind: 'skip', reason: 'NO_MATCH' };
-    const preferred = asObject(asObject(session.variables)?.[automationVariableKey])?.entryNodeId;
-    let trigger = version.triggers.find((item) => item.entryNodeId === preferred);
+    const preferred = asObject(
+      asObject(session.variables)?.[automationVariableKey],
+    )?.entryNodeId;
+    let trigger = version.triggers.find(
+      (item) => item.entryNodeId === preferred,
+    );
     if (!trigger && version.triggers.length > 1) {
       // Legacy sessions may lack an entry ID, and a new version may change its entry node.
       const original = await tx.automationExecution.findFirst({
-        where: { pageId, sessionId: session.id, inboundMessageId: { not: null } },
+        where: {
+          pageId,
+          sessionId: session.id,
+          inboundMessageId: { not: null },
+        },
         orderBy: { id: 'asc' },
         select: { inboundMessage: { select: { text: true } } },
       });
@@ -347,7 +387,8 @@ export class AutomationExecutionService {
         original?.inboundMessage?.text ?? '',
         version.triggers.filter((rule) => rule.kind === 'KEYWORD'),
       );
-      trigger = version.triggers.find((rule) => rule.id === match?.id) ??
+      trigger =
+        version.triggers.find((rule) => rule.id === match?.id) ??
         version.triggers.find((rule) => rule.kind === 'DEFAULT_REPLY');
     }
     trigger ??= version.triggers[0];
@@ -448,9 +489,17 @@ export class AutomationExecutionService {
         throw new ConflictException('Page or conversation scope is invalid');
       const settings = page.automationSettings;
       const now = new Date();
-      const expiration = await this.expireIdleSession(tx, input.pageId, input.conversationId, now);
-      const textEvent = input.source === 'MESSENGER_MESSAGE' && !input.postbackPayload;
-      const command = textEvent ? normalizeAutomationKeyword(storedMessageText) : '';
+      const expiration = await this.expireIdleSession(
+        tx,
+        input.pageId,
+        input.conversationId,
+        now,
+      );
+      const textEvent =
+        input.source === 'MESSENGER_MESSAGE' && !input.postbackPayload;
+      const command = textEvent
+        ? normalizeAutomationKeyword(storedMessageText)
+        : '';
       const routeInput = {
         pageId: input.pageId,
         conversationId: input.conversationId,
@@ -477,8 +526,11 @@ export class AutomationExecutionService {
         !hold;
       let inputRejection: string | null =
         expiration === 'pending' ? 'SESSION_EXPIRATION_PENDING' : null;
-      if (!textEvent && (expiration === 'expired' ||
-          (routing.kind === 'skip' && routing.reason === 'NO_MATCH')))
+      if (
+        !textEvent &&
+        (expiration === 'expired' ||
+          (routing.kind === 'skip' && routing.reason === 'NO_MATCH'))
+      )
         inputRejection = 'STALE_INTERACTION';
       let replacedSessionId: string | undefined;
       let sessionId: string | null = null;
@@ -497,22 +549,42 @@ export class AutomationExecutionService {
               flowId,
               versionNo,
             },
-            select: { id: true, variables: true, expiresAt: true, updatedAt: true },
+            select: {
+              id: true,
+              variables: true,
+              expiresAt: true,
+              updatedAt: true,
+            },
           });
           sessionId = session?.id ?? null;
           const waiting = getWaitingState(session?.variables ?? null);
-          if (session && (command === 'cancel' || command === 'restart' ||
-              (command && waiting && waiting.kind !== 'user-input'))) {
-            const next = command === 'cancel'
-              ? null
-              : command === 'restart'
-                ? await this.restartRoute(tx, input.pageId, flowId, session)
-                : await this.routing.route({ ...routeInput, ignoreRunningSession: true }, tx);
+          if (
+            session &&
+            (command === 'cancel' ||
+              command === 'restart' ||
+              (command && waiting && waiting.kind !== 'user-input'))
+          ) {
+            const next =
+              command === 'cancel'
+                ? null
+                : command === 'restart'
+                  ? await this.restartRoute(tx, input.pageId, flowId, session)
+                  : await this.routing.route(
+                      { ...routeInput, ignoreRunningSession: true },
+                      tx,
+                    );
             // Unmatched text inside the selected default should repeat its choices.
-            const switchRoute = next?.kind === 'route' &&
+            const switchRoute =
+              next?.kind === 'route' &&
               (next.source !== 'default_reply' || next.flowId !== flowId);
             if (command === 'cancel' || command === 'restart' || switchRoute) {
-              if (await this.hasPendingDelivery(tx, input.pageId, input.conversationId)) {
+              if (
+                await this.hasPendingDelivery(
+                  tx,
+                  input.pageId,
+                  input.conversationId,
+                )
+              ) {
                 inputRejection = 'SESSION_DELIVERY_PENDING';
               } else if (command === 'cancel') {
                 await this.cancelSession(tx, session.id, now);
@@ -532,7 +604,8 @@ export class AutomationExecutionService {
             } else if (waiting.kind === 'user-input') {
               if (input.source !== 'MESSENGER_MESSAGE' || input.postbackPayload)
                 inputRejection = 'UNRELATED_INTERACTION';
-              else validInteraction = Boolean(validUserInput(storedMessageText));
+              else
+                validInteraction = Boolean(validUserInput(storedMessageText));
             } else if (textEvent) {
               // Non-keyword text is an invalid choice. The execution will resend the prompt.
             } else if (
@@ -572,7 +645,8 @@ export class AutomationExecutionService {
                   variables: variables as Prisma.InputJsonValue,
                   expiresAt: validInteraction
                     ? this.sessionDeadline(now)
-                    : session.expiresAt ?? this.sessionDeadline(session.updatedAt),
+                    : (session.expiresAt ??
+                      this.sessionDeadline(session.updatedAt)),
                 },
               });
             }
@@ -584,9 +658,11 @@ export class AutomationExecutionService {
           flowId = routing.flowId;
           versionNo = routing.versionNo;
           sessionId = null;
-          if (!textEvent)
-            inputRejection = 'STALE_INTERACTION';
-          else if (!replacedSessionId && (command === 'cancel' || command === 'restart'))
+          if (!textEvent) inputRejection = 'STALE_INTERACTION';
+          else if (
+            !replacedSessionId &&
+            (command === 'cancel' || command === 'restart')
+          )
             inputRejection = 'NO_SESSION_TO_CONTROL';
           const current = await tx.automationFlow.findFirst({
             where: {
@@ -604,7 +680,8 @@ export class AutomationExecutionService {
             select: { id: true },
           });
           if (current && !inputRejection) {
-            if (replacedSessionId) await this.cancelSession(tx, replacedSessionId, now);
+            if (replacedSessionId)
+              await this.cancelSession(tx, replacedSessionId, now);
             const session = await tx.automationSession.create({
               data: {
                 pageId: input.pageId,
@@ -614,7 +691,9 @@ export class AutomationExecutionService {
                 status: 'RUNNING',
                 activeSlot: 1,
                 currentNodeId: routing.entryNodeId,
-                variables: { [automationVariableKey]: { entryNodeId: routing.entryNodeId } },
+                variables: {
+                  [automationVariableKey]: { entryNodeId: routing.entryNodeId },
+                },
                 expiresAt: this.sessionDeadline(now),
               },
               select: { id: true },
@@ -628,8 +707,13 @@ export class AutomationExecutionService {
           versionNo = null;
         }
       }
-      if (!inputRejection && textEvent && routing.kind === 'skip' &&
-          routing.reason === 'NO_MATCH' && (command === 'cancel' || command === 'restart'))
+      if (
+        !inputRejection &&
+        textEvent &&
+        routing.kind === 'skip' &&
+        routing.reason === 'NO_MATCH' &&
+        (command === 'cancel' || command === 'restart')
+      )
         inputRejection = 'NO_SESSION_TO_CONTROL';
       const queued = routeAllowed && !inputRejection && sessionId !== null;
       const result = await tx.automationExecution.create({
@@ -723,7 +807,9 @@ export class AutomationExecutionService {
         leaseExpiresAt: { lte: now },
         ...(scope && {
           pageId: scope.pageId,
-          ...(scope.conversationIds && { conversationId: { in: scope.conversationIds } }),
+          ...(scope.conversationIds && {
+            conversationId: { in: scope.conversationIds },
+          }),
         }),
       },
       select: { id: true, pageId: true, sessionId: true },
@@ -807,12 +893,15 @@ export class AutomationExecutionService {
       },
     });
     const session = conversation.automationSessions[0];
-    const held = session?.status === 'HUMAN_HANDOVER' || session?.status === 'PAUSED';
+    const held =
+      session?.status === 'HUMAN_HANDOVER' || session?.status === 'PAUSED';
     return {
       pageId,
       conversationId,
       paused: Boolean(conversation.automationPausedAt) || held,
-      pausedAt: conversation.automationPausedAt ?? (held ? session?.pausedAt ?? null : null),
+      pausedAt:
+        conversation.automationPausedAt ??
+        (held ? (session?.pausedAt ?? null) : null),
     };
   }
 
@@ -938,7 +1027,8 @@ export class AutomationExecutionService {
   private async claimExecution(scope?: AutomationScope) {
     return this.prisma.$transaction(
       async (tx) => {
-        if (scope?.conversationIds && !scope.conversationIds.length) return null;
+        if (scope?.conversationIds && !scope.conversationIds.length)
+          return null;
         const scopeFilter = scope
           ? Prisma.sql`AND e.pageId = ${scope.pageId}${scope.conversationIds ? Prisma.sql` AND e.conversationId IN (${Prisma.join(scope.conversationIds)})` : Prisma.empty}`
           : Prisma.empty;
@@ -1077,7 +1167,8 @@ export class AutomationExecutionService {
           executionId,
           leaseToken,
           prompt: node.data?.prompt as string | undefined,
-          options: node.data?.options as Array<{ id: string; label: string }> | undefined,
+          options: node.data?.options as
+            Array<{ id: string; label: string }> | undefined,
         });
         if (resumed.kind === 'finished') return;
         currentNodeId = resumed.nodeId;
@@ -1444,7 +1535,10 @@ export class AutomationExecutionService {
       }
 
       if (!input.prompt) throw new Error('USER_INPUT_PROMPT_MISSING');
-      await this.retryWaitingInput(input, execution.sessionId, { type: 'text', text: input.prompt });
+      await this.retryWaitingInput(input, execution.sessionId, {
+        type: 'text',
+        text: input.prompt,
+      });
       return { kind: 'finished' };
     }
 
@@ -1454,12 +1548,20 @@ export class AutomationExecutionService {
         label,
         payload: waiting.options?.find((option) => option.id === id)?.payload,
       }));
-      if (!input.prompt || !choices?.length || choices.some((choice) => !choice.payload))
+      if (
+        !input.prompt ||
+        !choices?.length ||
+        choices.some((choice) => !choice.payload)
+      )
         throw new Error('SELECTION_PROMPT_MISSING');
       await this.retryWaitingInput(input, execution.sessionId, {
         type: waiting.kind,
         prompt: input.prompt,
-        options: choices.map(({ id, label, payload }) => ({ id, label, payload: payload! })),
+        options: choices.map(({ id, label, payload }) => ({
+          id,
+          label,
+          payload: payload!,
+        })),
       });
       return { kind: 'finished' };
     }
@@ -1549,8 +1651,11 @@ export class AutomationExecutionService {
           where: { id: executionId },
           data: {
             status: 'SKIPPED',
-            outcomeCode: !eligible ? 'EXECUTION_BECAME_INELIGIBLE'
-              : waiting.kind === 'user-input' ? 'USER_INPUT_RETRY_LIMIT' : 'SELECTION_RETRY_LIMIT',
+            outcomeCode: !eligible
+              ? 'EXECUTION_BECAME_INELIGIBLE'
+              : waiting.kind === 'user-input'
+                ? 'USER_INPUT_RETRY_LIMIT'
+                : 'SELECTION_RETRY_LIMIT',
             finishedAt: new Date(),
             leaseToken: null,
             leaseExpiresAt: null,
@@ -1570,8 +1675,17 @@ export class AutomationExecutionService {
       payload,
     });
     if (result === 'yield') return;
-    setWaitingState(variables, { ...waiting, attempts, pendingEventKey: undefined });
-    await this.finishInputRetry(sessionId, executionId, leaseToken, variables as Prisma.InputJsonValue);
+    setWaitingState(variables, {
+      ...waiting,
+      attempts,
+      pendingEventKey: undefined,
+    });
+    await this.finishInputRetry(
+      sessionId,
+      executionId,
+      leaseToken,
+      variables as Prisma.InputJsonValue,
+    );
   }
 
   private async updateSessionState(
@@ -1641,26 +1755,29 @@ export class AutomationExecutionService {
     payload: Prisma.InputJsonValue;
     waitForInput?: WaitingState;
   }): Promise<'continue' | 'yield'> {
-    const job = await this.prisma.$transaction(async (tx) => {
-      await this.assertLease(tx, input.executionId, input.leaseToken);
-      return tx.automationJob.upsert({
-        where: {
-          pageId_executionId_stepKey: {
+    const job = await this.prisma.$transaction(
+      async (tx) => {
+        await this.assertLease(tx, input.executionId, input.leaseToken);
+        return tx.automationJob.upsert({
+          where: {
+            pageId_executionId_stepKey: {
+              pageId: input.pageId,
+              executionId: input.executionId,
+              stepKey: input.stepKey,
+            },
+          },
+          create: {
             pageId: input.pageId,
             executionId: input.executionId,
             stepKey: input.stepKey,
+            kind: 'SEND_MESSENGER_REPLY',
+            payload: input.payload,
           },
-        },
-        create: {
-          pageId: input.pageId,
-          executionId: input.executionId,
-          stepKey: input.stepKey,
-          kind: 'SEND_MESSENGER_REPLY',
-          payload: input.payload,
-        },
-        update: {},
-      });
-    }, { isolationLevel: 'ReadCommitted' });
+          update: {},
+        });
+      },
+      { isolationLevel: 'ReadCommitted' },
+    );
     if (job.status === 'SUCCEEDED') return 'continue';
     if (job.status === 'NEEDS_REVIEW' || job.status === 'DISPATCHING')
       return 'yield';
@@ -1764,12 +1881,12 @@ export class AutomationExecutionService {
       const [flowLock] = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM automation_flows
         WHERE id = ${execution?.flowId ?? ''} AND pageId = ${input.pageId}
-          AND isActive = 1 AND archivedAt IS NULL FOR SHARE`;
+          AND isActive = 1 AND archivedAt IS NULL LOCK IN SHARE MODE`;
       const [sessionLock] = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM automation_sessions
         WHERE id = ${input.sessionId} AND pageId = ${input.pageId}
           AND conversationId = ${input.conversationId} AND status = 'RUNNING'
-          AND activeSlot = 1 FOR SHARE`;
+          AND activeSlot = 1 LOCK IN SHARE MODE`;
       if (!flowLock || !sessionLock) return false;
       const changed = await tx.automationJob.updateMany({
         where: {

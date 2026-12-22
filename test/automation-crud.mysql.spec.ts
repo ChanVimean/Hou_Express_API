@@ -11,7 +11,8 @@ import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import request from 'supertest';
-import { seedAutomationPermissions } from '../prisma/seeders/permission.seeder.js';
+import { seedPermissions } from '../prisma/seeders/permission.seeder.js';
+import { seedCeoPermissions } from '../prisma/seeders/ceo-permissions.seed.js';
 import { AutomationPermissions } from '../src/common/constants/permission.constants.js';
 import { JwtStrategy } from '../src/common/strategies/jwt.strategy.js';
 import { PrismaService } from '../src/database/prisma.service.js';
@@ -111,7 +112,8 @@ describe.skipIf(!databaseUrl)(
       for (const role of ['CEO', 'ADMIN', 'STAFF', 'MERCHANT']) {
         await prisma.role.create({ data: { name: role } });
       }
-      await seedAutomationPermissions(prisma);
+      await seedPermissions(prisma);
+      await seedCeoPermissions(prisma);
       const catalog = await prisma.permission.findMany({
         where: { slug: { startsWith: 'automation.' } },
         include: { roles: { include: { role: true } } },
@@ -130,8 +132,15 @@ describe.skipIf(!databaseUrl)(
           },
         });
       }
-      const replyPermission = await prisma.permission.create({
-        data: { name: 'Reply in inbox', slug: 'inbox.reply' },
+      const replyPermission = await prisma.permission.findUniqueOrThrow({
+        where: { slug: 'inbox.reply' },
+      });
+      const viewPermission = await prisma.permission.findUniqueOrThrow({
+        where: { slug: 'inbox.view' },
+      });
+      await prisma.rolePermission.createMany({
+        data: (await prisma.role.findMany()).map(({ id }) => ({ roleId: id, permissionId: viewPermission.id })),
+        skipDuplicates: true,
       });
       await prisma.role.update({
         where: { name: 'MERCHANT' },
@@ -387,7 +396,8 @@ describe.skipIf(!databaseUrl)(
       await assign(AutomationPermissions.templateCopy);
       await copy().expect(201);
       await assign();
-      await seedAutomationPermissions(prisma);
+      await seedPermissions(prisma);
+      await seedCeoPermissions(prisma);
       await copy().expect(403);
       await create().expect(403);
     });
@@ -1551,10 +1561,18 @@ describe.skipIf(!databaseUrl)(
         .post(control + '/resume')
         .set('Cookie', cookie('staff'))
         .expect(404);
-      await http()
-        .post(control + '/pause')
-        .set('Cookie', cookie('ceo'))
-        .expect(403);
+      const ceoRole = await prisma.role.findUniqueOrThrow({ where: { name: 'CEO' } });
+      const replyGrant = await prisma.permission.findUniqueOrThrow({ where: { slug: 'inbox.reply' } });
+      const grant = { roleId: ceoRole.id, permissionId: replyGrant.id };
+      await prisma.rolePermission.delete({ where: { roleId_permissionId: grant } });
+      try {
+        await http()
+          .post(control + '/pause')
+          .set('Cookie', cookie('ceo'))
+          .expect(403);
+      } finally {
+        await prisma.rolePermission.create({ data: grant });
+      }
       await incoming('delivery-pending-before-handover', 'hello');
       const prior = await prisma.automationExecution.findFirstOrThrow({
         where: { pageId, sessionId: held.id, status: 'QUEUED' },

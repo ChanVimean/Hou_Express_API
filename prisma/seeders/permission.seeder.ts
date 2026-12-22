@@ -1,36 +1,6 @@
 import { PrismaClient } from '../../src/generated/prisma/client.js';
 import { AutomationPermissions, FacebookPagePermissions } from '../../src/common/constants/permission.constants.js';
 
-const pagePermissionSlugs = new Set<string>(Object.values(FacebookPagePermissions));
-const automationPermissionSlugs = new Set<string>(Object.values(AutomationPermissions));
-
-export function seedFacebookPagePermissions(prisma: PrismaClient) {
-  return seedInitialPermissions(prisma, pagePermissionSlugs);
-}
-
-export function seedAutomationPermissions(prisma: PrismaClient) {
-  return seedInitialPermissions(prisma, automationPermissionSlugs);
-}
-
-async function seedInitialPermissions(prisma: PrismaClient, slugs: ReadonlySet<string>) {
-  await prisma.$transaction(async (tx) => {
-    const ceo = await tx.role.findUnique({ where: { name: 'CEO' }, select: { id: true } });
-    if (!ceo) {
-      throw new Error('Create the CEO role before assigning initial permissions');
-    }
-    for (const permission of permissions) {
-      if (!slugs.has(permission.slug)) continue;
-      // The catalog row and initial grants commit together. Later runs leave grants alone.
-      const created = await tx.permission.createMany({ data: permission, skipDuplicates: true });
-      if (!created.count) continue;
-      const { id } = await tx.permission.findUniqueOrThrow({ where: { slug: permission.slug }, select: { id: true } });
-      await tx.rolePermission.create({
-        data: { roleId: ceo.id, permissionId: id },
-      });
-    }
-  });
-}
-
 const permissions = [
   // Members
   {
@@ -258,8 +228,6 @@ export async function seedPermissions(prisma: PrismaClient) {
 
   try {
     for (const permission of permissions) {
-      // These entries are seeded with their initial grants after roles exist.
-      if (pagePermissionSlugs.has(permission.slug) || automationPermissionSlugs.has(permission.slug)) continue;
       await prisma.permission.upsert({
         where: { slug: permission.slug },
         update: {},
