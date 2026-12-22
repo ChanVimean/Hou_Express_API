@@ -2,7 +2,11 @@ import { PrismaMariaDb } from '@prisma/adapter-mariadb';
 import 'dotenv/config';
 import { PrismaClient } from '../../src/generated/prisma/client.js';
 import { seedCeoPermissions } from './ceo-permissions.seed.js';
-import { seedAutomationPermissions, seedFacebookPagePermissions, seedPermissions } from './permission.seeder.js';
+import {
+  seedAutomationPermissions,
+  seedFacebookPagePermissions,
+  seedPermissions,
+} from './permission.seeder.js';
 import { seedCeoSidebarMenus } from './seed-ceo-sidebar-menus.js';
 import { seedSidebarMenus } from './sidebar-menu.seeder.js';
 import { seedTicketCategories } from './ticket-category.seeder.js';
@@ -15,12 +19,16 @@ const prisma = new PrismaClient({ adapter });
 async function seeder() {
   if (process.argv.includes('--automation-permissions')) {
     await seedAutomationPermissions(prisma);
-    console.info('Automation permissions seeded. Existing grants were preserved.');
+    console.info(
+      'Automation permissions seeded. Existing grants were preserved.',
+    );
     return;
   }
   if (process.argv.includes('--facebook-page-permissions')) {
     await seedFacebookPagePermissions(prisma);
-    console.info('Facebook Page permissions seeded. Existing grants were preserved.');
+    console.info(
+      'Facebook Page permissions seeded. Existing grants were preserved.',
+    );
     return;
   }
   console.time('Total Seed Duration');
