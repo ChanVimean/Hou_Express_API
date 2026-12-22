@@ -13,15 +13,15 @@ import {
 import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import { RequirePermissions } from '../../common/decorators/require-permissions.decorator.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
-import { PermissionsGuard } from '../../common/guards/permissions.guard.js';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type.js';
+import { CustomerLeadAccessGuard } from './customer-lead-access.guard.js';
 import { CustomersLeadService } from './customers-lead.service.js';
 import { CreateCustomerLeadDto } from './dto/create-customer-lead.dto.js';
 import { GetCustomersLeadQueryDto } from './dto/get-customers-lead-query.dto.js';
 import { UpdateCustomerLeadDto } from './dto/update-customer-lead.dto.js';
 
 @Controller('customers-lead')
-@UseGuards(JwtAuthGuard, PermissionsGuard)
+@UseGuards(JwtAuthGuard, CustomerLeadAccessGuard)
 export class CustomersLeadController {
   constructor(private readonly customersLeadService: CustomersLeadService) {}
 

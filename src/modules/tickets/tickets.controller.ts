@@ -23,6 +23,7 @@ import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import { Roles } from '../../common/decorators/role.decorator.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../../common/guards/role.guard.js';
+import { TicketAccountGuard } from './ticket-account.guard.js';
 import type { AuthenticatedUser } from '../auth/types/authenticated-user.type.js';
 import { CreateTicketDto } from './dto/create-ticket.dto.js';
 import { GetActionHistoryQueryDto } from './dto/get-action-history-query.dto.js';
@@ -32,11 +33,11 @@ import { TicketsService } from './tickets.service.js';
 import { TicketUploadConcurrencyInterceptor, TicketUploadCsrfGuard, TicketUploadRateLimitGuard } from './ticket-upload-security.js';
 
 @Controller('ticket')
+@UseGuards(JwtAuthGuard, TicketAccountGuard)
 export class TicketsController {
   constructor(private readonly ticketService: TicketsService) {}
 
   @Get('tickets')
-  @UseGuards(JwtAuthGuard)
   async findAllTicket(
     @CurrentUser() user: AuthenticatedUser,
     @Query() query: GetTicketsQueryDto,
@@ -45,7 +46,7 @@ export class TicketsController {
   }
 
   @Post('create')
-  @UseGuards(JwtAuthGuard, TicketUploadCsrfGuard, TicketUploadRateLimitGuard)
+  @UseGuards(TicketUploadCsrfGuard, TicketUploadRateLimitGuard)
   @UseInterceptors(TicketUploadConcurrencyInterceptor, FilesInterceptor('attachments', 5, {
     limits: { fileSize: 5 * 1024 * 1024, files: 5, fields: 8, fieldSize: 16 * 1024, parts: 13, fieldNameSize: 100 },
   }))
@@ -61,7 +62,6 @@ export class TicketsController {
   }
 
   @Get('attachments/:id')
-  @UseGuards(JwtAuthGuard)
   @Header('Cache-Control', 'private, no-store')
   @Header('X-Content-Type-Options', 'nosniff')
   async getAttachment(
@@ -77,20 +77,17 @@ export class TicketsController {
     return new StreamableFile(createReadStream(file.path));
   }
 
-  @UseGuards(JwtAuthGuard)
   @Get('category')
   async findAllCategory() {
     return this.ticketService.findAllCategory();
   }
 
   @Get('metrics')
-  @UseGuards(JwtAuthGuard)
   async getTicketMetrics(@CurrentUser() user: AuthenticatedUser) {
     return this.ticketService.getTicketMetrics(user);
   }
 
   @Get('action/history')
-  @UseGuards(JwtAuthGuard)
   async getActionHistory(
     @CurrentUser() user: AuthenticatedUser,
     @Query() query: GetActionHistoryQueryDto,
@@ -99,7 +96,7 @@ export class TicketsController {
   }
 
   @Put(':id/approve')
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(RolesGuard)
   @Roles(
     UserRoles.SUPERVISOR,
     UserRoles.DEPARTMENT_MANAGER,
@@ -114,7 +111,7 @@ export class TicketsController {
     return this.ticketService.approveTicket(ticketId, dto, user);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(RolesGuard)
   @Roles(
     UserRoles.SUPERVISOR,
     UserRoles.DEPARTMENT_MANAGER,
@@ -130,7 +127,7 @@ export class TicketsController {
     return this.ticketService.rejectTicket(ticketId, dto, user);
   }
 
-  @UseGuards(JwtAuthGuard, RolesGuard)
+  @UseGuards(RolesGuard)
   @Roles(
     UserRoles.SUPERVISOR,
     UserRoles.DEPARTMENT_MANAGER,

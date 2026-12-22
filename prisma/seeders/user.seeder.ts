@@ -15,6 +15,7 @@ export async function seedUsers(prisma: PrismaClient) {
       'MANAGER',
       'CEO',
       'MERCHANT',
+      'VISITOR',
     ];
 
     const roleRecords = await Promise.all(
@@ -65,49 +66,64 @@ export async function seedUsers(prisma: PrismaClient) {
 
     const usersToSeed = [
       {
+        username: 'admin',
         email: 'admin@gmail.com',
         name: 'System Admin',
         role: 'ADMIN',
       },
       {
+        username: 'employee',
         email: 'employee@gmail.com',
         name: 'Test Employee',
         role: 'EMPLOYEE',
       },
       {
+        username: 'staff1',
         email: 'staff1@gmail.com',
         name: 'John Staff',
         role: 'STAFF',
       },
       {
+        username: 'staff2',
         email: 'staff2@gmail.com',
         name: 'Jennie Staff',
         role: 'STAFF',
       },
       {
+        username: 'staff3',
         email: 'staff3@gmail.com',
         name: 'Jin Staff',
         role: 'STAFF',
       },
       {
+        username: 'supervisor',
         email: 'supervisor@gmail.com',
         name: 'Test Supervisor',
         role: 'SUPERVISOR',
       },
       {
+        username: 'manager',
         email: 'manager@gmail.com',
         name: 'Test Manager',
         role: 'MANAGER',
       },
       {
+        username: 'ceo',
         email: 'ceo@gmail.com',
         name: 'Test CEO',
         role: 'CEO',
       },
       {
+        username: 'merchant',
         email: 'merchant@example.com',
         name: 'Test Merchant',
         role: 'MERCHANT',
+      },
+      {
+        username: 'visitor',
+        email: 'visitor@example.com',
+        name: 'Test Visitor',
+        role: 'VISITOR',
       },
     ];
 

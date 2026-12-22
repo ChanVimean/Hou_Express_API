@@ -1,8 +1,19 @@
-import { IsEmail, IsString, MinLength } from 'class-validator';
+import {
+  IsNotEmpty,
+  IsString,
+  Matches,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 
 export class LoginDto {
-  @IsEmail()
-  email: string;
+  @IsString()
+  @IsNotEmpty()
+  @Matches(/\S/, {
+    message: 'Username or email is required',
+  })
+  @MaxLength(100)
+  identifier: string;
 
   @IsString()
   @MinLength(8)

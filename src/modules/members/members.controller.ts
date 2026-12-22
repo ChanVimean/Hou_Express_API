@@ -18,7 +18,9 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { RolesGuard } from '../../common/guards/role.guard.js';
 
 import { CreateMemberDto } from './dto/create-member.dto.js';
+import { FindMerchantApplicationsDto } from './dto/find-merchant-applications.dto.js';
 import { FindMembersDto } from './dto/fine-members.dto.js';
+import { RejectMerchantDto } from './dto/reject-merchant.dto.js';
 import { UpdateMemberStatusDto } from './dto/update-member-status.dto.js';
 import { UpdateMemberDto } from './dto/update-member.dto.js';
 import { MembersService } from './members.service.js';
@@ -35,13 +37,25 @@ export class MembersController {
   constructor(private readonly membersService: MembersService) {}
 
   @Post('/new')
-  create(@Body() createMemberDto: CreateMemberDto, @CurrentUser() user: { userId: string }) {
+  create(
+    @Body() createMemberDto: CreateMemberDto,
+    @CurrentUser() user: { userId: string },
+  ) {
     return this.membersService.create(createMemberDto, user.userId);
   }
 
   @Get()
   findAll(@Query() query: FindMembersDto) {
     return this.membersService.findAll(query);
+  }
+
+  @Get('merchants/applications')
+  @Roles(UserRoles.CEO)
+  findMerchantApplications(
+    @Query() query: FindMerchantApplicationsDto,
+    @CurrentUser() user: { userId: string },
+  ) {
+    return this.membersService.findMerchantApplications(query, user.userId);
   }
 
   @Get(':id')
@@ -68,7 +82,29 @@ export class MembersController {
   }
 
   @Delete(':id')
-  remove(@Param('id', new ParseUUIDPipe()) id: string, @CurrentUser() user: { userId: string }) {
+  remove(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @CurrentUser() user: { userId: string },
+  ) {
     return this.membersService.remove(id, user.userId);
+  }
+
+  @Patch('merchants/:id/approve')
+  @Roles(UserRoles.CEO)
+  approveMerchant(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @CurrentUser() user: { userId: string },
+  ) {
+    return this.membersService.approveMerchant(id, user.userId);
+  }
+
+  @Patch('merchants/:id/reject')
+  @Roles(UserRoles.CEO)
+  rejectMerchant(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @Body() dto: RejectMerchantDto,
+    @CurrentUser() user: { userId: string },
+  ) {
+    return this.membersService.rejectMerchant(id, dto, user.userId);
   }
 }

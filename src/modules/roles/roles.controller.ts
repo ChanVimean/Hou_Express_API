@@ -12,6 +12,7 @@ import {
 
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { CeoGuard } from '../../common/guards/ceo.guard.js';
+import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import { RolesService } from './roles.service.js';
 
 import { CreateRoleDto } from './dto/create-role.dto.js';
@@ -33,25 +34,28 @@ export class RolesController {
   }
 
   @Get()
-  findAll() {
-    return this.rolesService.findAll();
+  findAll(@CurrentUser() user: { userId: string }) {
+    return this.rolesService.findAll(user.userId);
   }
 
   @Get('permissions')
-  findAllPermissions() {
-    return this.rolesService.findAllPermissions();
+  findAllPermissions(@CurrentUser() user: { userId: string }) {
+    return this.rolesService.findAllPermissions(user.userId);
   }
 
   @Get('sidebar-menus')
-  findAllSidebarMenus() {
-    return this.rolesService.findAllSidebarMenus();
+  findAllSidebarMenus(@CurrentUser() user: { userId: string }) {
+    return this.rolesService.findAllSidebarMenus(user.userId);
   }
 
   // ===================== ROLE PERMISSIONS =====================
 
   @Get(':roleId/permissions')
-  findRolePermissions(@Param('roleId', new ParseUUIDPipe()) roleId: string) {
-    return this.rolesService.findRolePermissions(roleId);
+  findRolePermissions(
+    @Param('roleId', new ParseUUIDPipe()) roleId: string,
+    @CurrentUser() user: { userId: string },
+  ) {
+    return this.rolesService.findRolePermissions(roleId, user.userId);
   }
 
   @Put(':roleId/permissions')
@@ -66,8 +70,11 @@ export class RolesController {
   // ===================== ROLE SIDEBAR MENUS =====================
 
   @Get(':roleId/sidebar-menus')
-  findRoleSidebarMenus(@Param('roleId', new ParseUUIDPipe()) roleId: string) {
-    return this.rolesService.findRoleSidebarMenus(roleId);
+  findRoleSidebarMenus(
+    @Param('roleId', new ParseUUIDPipe()) roleId: string,
+    @CurrentUser() user: { userId: string },
+  ) {
+    return this.rolesService.findRoleSidebarMenus(roleId, user.userId);
   }
 
   @Put(':roleId/sidebar-menus')
@@ -98,7 +105,10 @@ export class RolesController {
 
   // Keep dynamic GET route last
   @Get(':id')
-  findOne(@Param('id', new ParseUUIDPipe()) id: string) {
-    return this.rolesService.findOne(id);
+  findOne(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @CurrentUser() user: { userId: string },
+  ) {
+    return this.rolesService.findOne(id, user.userId);
   }
 }

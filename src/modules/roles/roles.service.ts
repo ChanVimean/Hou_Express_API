@@ -1,11 +1,13 @@
 import {
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 
 import { PrismaService } from '../../database/prisma.service.js';
 import { Prisma } from '../../generated/prisma/client.js';
+import { UserRoles } from '../../common/constants/role.constants.js';
 
 import { CreateRoleDto } from './dto/create-role.dto.js';
 import { UpdateRolePermissionsDto } from './dto/update-role-permissions.dto.js';
@@ -42,7 +44,8 @@ export class RolesService {
     }
   }
 
-  async findAll() {
+  async findAll(userId: string) {
+    await this.requireInternalConfigurationAccess(userId);
     const roles = await this.prisma.role.findMany({
       orderBy: {
         createdAt: 'desc',
@@ -63,7 +66,8 @@ export class RolesService {
     }));
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, userId: string) {
+    await this.requireInternalConfigurationAccess(userId);
     const role = await this.prisma.role.findUnique({
       where: { id },
       include: {
@@ -123,7 +127,8 @@ export class RolesService {
     }
   }
 
-  async findAllPermissions() {
+  async findAllPermissions(userId: string) {
+    await this.requireInternalConfigurationAccess(userId);
     return this.prisma.permission.findMany({
       orderBy: {
         name: 'asc',
@@ -131,7 +136,8 @@ export class RolesService {
     });
   }
 
-  async findRolePermissions(roleId: string) {
+  async findRolePermissions(roleId: string, userId: string) {
+    await this.requireInternalConfigurationAccess(userId);
     const role = await this.prisma.role.findUnique({
       where: { id: roleId },
       select: { id: true },
@@ -191,7 +197,13 @@ export class RolesService {
     });
   }
 
-  async findAllSidebarMenus() {
+  async findAllSidebarMenus(userId: string) {
+    const actor = await this.requireActiveAccount(userId);
+    if (actor.role.name === UserRoles.VISITOR) {
+      throw new ForbiddenException(
+        'Internal configuration is not available to this account',
+      );
+    }
     return this.prisma.sideBarMenu.findMany({
       where: {
         isActive: true,
@@ -208,7 +220,15 @@ export class RolesService {
     });
   }
 
-  async findRoleSidebarMenus(roleId: string) {
+  async findRoleSidebarMenus(roleId: string, userId: string) {
+    const actor = await this.requireActiveAccount(userId);
+    if (
+      actor.role.name === UserRoles.VISITOR ||
+      (actor.role.name !== UserRoles.CEO && actor.roleId !== roleId)
+    ) {
+      throw new ForbiddenException('You cannot view this role sidebar');
+    }
+
     const role = await this.prisma.role.findUnique({
       where: { id: roleId },
       select: { id: true },
@@ -293,5 +313,35 @@ export class RolesService {
     }
 
     throw error;
+  }
+
+  private async requireInternalConfigurationAccess(userId: string) {
+    const actor = await this.requireActiveAccount(userId);
+    if (
+      actor.role.name === UserRoles.VISITOR ||
+      actor.role.name === UserRoles.MERCHANT
+    ) {
+      throw new ForbiddenException(
+        'Internal configuration is not available to this account',
+      );
+    }
+    return actor;
+  }
+
+  private async requireActiveAccount(userId: string) {
+    const actor = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        status: true,
+        roleId: true,
+        role: {
+          select: { name: true },
+        },
+      },
+    });
+    if (!actor || actor.status !== 1) {
+      throw new ForbiddenException('An active account is required');
+    }
+    return actor;
   }
 }
