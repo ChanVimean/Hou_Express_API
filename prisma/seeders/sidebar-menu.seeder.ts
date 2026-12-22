@@ -114,6 +114,18 @@ const sidebarGroups = [
       { key: 'alerts-duplicates', label: 'Alerts & Duplicates', sortOrder: 5 },
     ],
   },
+  {
+    key: 'settings',
+    label: 'SETTING SIDEBAR',
+    sortOrder: 10,
+    items: [
+      {
+        key: 'company-information',
+        label: 'Company Information',
+        sortOrder: 1,
+      },
+    ],
+  },
 ];
 
 export async function seedSidebarMenus(prisma: PrismaClient) {

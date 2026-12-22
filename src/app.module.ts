@@ -21,6 +21,7 @@ import { TicketCategoriesModule } from './modules/ticket-categories/ticket-categ
 import { TicketsModule } from './modules/tickets/tickets.module.js';
 import { WebhooksModule } from './modules/webhooks/webhooks.module.js';
 import { CustomersLeadModule } from './modules/customers-lead/customers-lead.module.js';
+import { CompanyInformationModule } from './modules/company-information/company-information.module.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
@@ -52,6 +53,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     OrganizationalChartModule,
     RolesModule,
     CustomersLeadModule,
+    CompanyInformationModule,
   ],
   controllers: [AppController],
   providers: [AppService],

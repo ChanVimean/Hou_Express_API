@@ -22,3 +22,8 @@ export const AutomationPermissions = {
   templateDelete: 'automation.templates.delete',
   templateCopy: 'automation.templates.copy',
 } as const;
+
+export const CompanyInformationPermissions = {
+  view: 'company-information.view',
+  update: 'company-information.update',
+} as const;
