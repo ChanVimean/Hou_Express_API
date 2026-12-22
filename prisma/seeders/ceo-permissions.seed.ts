@@ -1,5 +1,4 @@
 import { PrismaClient } from '../../src/generated/prisma/client.js';
-import { AutomationPermissions, FacebookPagePermissions } from '../../src/common/constants/permission.constants.js';
 
 export async function seedCeoPermissions(prisma: PrismaClient) {
   console.info('\n🌱 Assigning permissions to CEO...\n');
@@ -21,7 +20,6 @@ export async function seedCeoPermissions(prisma: PrismaClient) {
     }
 
     const permissions = await prisma.permission.findMany({
-      where: { slug: { notIn: [...Object.values(FacebookPagePermissions), ...Object.values(AutomationPermissions)] } },
       select: {
         id: true,
       },

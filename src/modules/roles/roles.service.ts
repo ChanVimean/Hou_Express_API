@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -8,6 +9,10 @@ import {
 import { PrismaService } from '../../database/prisma.service.js';
 import { Prisma } from '../../generated/prisma/client.js';
 import { UserRoles } from '../../common/constants/role.constants.js';
+import {
+  INBOX_REPLY_PERMISSION_SLUGS,
+  INBOX_VIEW_PERMISSION,
+} from '../messages/inbox-reply-permission.js';
 
 import { CreateRoleDto } from './dto/create-role.dto.js';
 import { UpdateRolePermissionsDto } from './dto/update-role-permissions.dto.js';
@@ -167,16 +172,25 @@ export class RolesService {
 
       if (!role) throw new NotFoundException('Role not found');
 
-      const permissionCount = await tx.permission.count({
+      const permissions = await tx.permission.findMany({
         where: {
           id: {
             in: dto.permissionIds,
           },
         },
+        select: { slug: true },
       });
 
-      if (permissionCount !== dto.permissionIds.length)
+      if (permissions.length !== dto.permissionIds.length)
         throw new NotFoundException('One or more permissions were not found');
+
+      const slugs = new Set(permissions.map(({ slug }) => slug));
+      if (!slugs.has(INBOX_VIEW_PERMISSION) && INBOX_REPLY_PERMISSION_SLUGS.some(slug => slugs.has(slug))) {
+        throw new BadRequestException({
+          code: 'INBOX_VIEW_REQUIRED',
+          message: 'Inbox reply permissions require Inbox view',
+        });
+      }
 
       await tx.rolePermission.deleteMany({
         where: { roleId },

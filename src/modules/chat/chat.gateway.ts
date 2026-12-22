@@ -16,7 +16,7 @@ import type { Namespace, Socket } from 'socket.io';
 import { PrismaService } from '../../database/prisma.service.js';
 import { AuthService } from '../auth/auth.service.js';
 import { canAccessPage, pageAccessSelect, type PageActor } from '../facebook/pages/facebook-page-access.js';
-import { INBOX_REPLY_PERMISSION_SLUGS } from '../messages/inbox-reply-permission.js';
+import { INBOX_VIEW_PERMISSION } from '../messages/inbox-reply-permission.js';
 import { inboxRequestOrigin, isTrustedInboxOrigin } from './inbox-origin.js';
 import type { ConversationUpdatedEvent, NewMessageEvent } from './types/inbox-event.types.js';
 
@@ -24,6 +24,10 @@ const SESSION_CHECK_MS = 15_000;
 const EVENT_WINDOW_MS = 10_000;
 const MAX_EVENTS_PER_WINDOW = 20;
 const PAGE_ID = /^[a-zA-Z0-9_-]{1,64}$/;
+
+function inboxConnectionError(code: 'INBOX_SESSION_INVALID' | 'INBOX_VIEW_REQUIRED' | 'INBOX_ACCESS_UNAVAILABLE') {
+  return Object.assign(new Error('Unauthorized'), { data: { code } });
+}
 
 type InboxConnection = {
   sessionId: string;
@@ -79,7 +83,16 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     };
     server.server.engine.use(checkOrigin);
     server.use((socket: InboxSocket, next) => {
-      void this.authenticate(socket).then(() => next(), () => next(new Error('Unauthorized')));
+      void this.authenticate(socket).then(
+        () => next(),
+        (error: unknown) => {
+          const code = error instanceof Error && 'data' in error
+            ? (error.data as { code?: unknown } | undefined)?.code
+            : undefined;
+          next(inboxConnectionError(code === 'INBOX_SESSION_INVALID' || code === 'INBOX_VIEW_REQUIRED'
+            ? code : 'INBOX_ACCESS_UNAVAILABLE'));
+        },
+      );
     });
     this.stopRevocationListener = this.auth.onSessionRevoked((sessionId) => {
       for (const socket of server.sockets.values()) {
@@ -149,16 +162,17 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
 
   private async authenticate(client: InboxSocket) {
     const { cookies } = client.request as IncomingMessage & { cookies?: { access_token?: unknown } };
-    if (typeof cookies?.access_token !== 'string') throw new Error('Unauthorized');
+    if (typeof cookies?.access_token !== 'string') throw inboxConnectionError('INBOX_SESSION_INVALID');
     const access = await this.auth.verifySessionAccessToken(cookies.access_token);
-    if (!access) throw new Error('Unauthorized');
+    if (!access) throw inboxConnectionError('INBOX_SESSION_INVALID');
 
     const sessions = await this.activeSessions([access.sessionId]);
     const session = sessions.find(({ userId }) => userId === access.userId);
-    if (!session) throw new Error('Unauthorized');
+    if (!session) throw inboxConnectionError('INBOX_SESSION_INVALID');
+    if (!session.user.role.permissions.length) throw inboxConnectionError('INBOX_VIEW_REQUIRED');
 
     const expiresAt = Math.min(access.expiresAt, session.expiresAt.getTime());
-    if (expiresAt <= Date.now()) throw new Error('Unauthorized');
+    if (expiresAt <= Date.now()) throw inboxConnectionError('INBOX_SESSION_INVALID');
     client.data.inbox = {
       sessionId: session.id,
       expiresAt,
@@ -174,25 +188,27 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
         id: { in: sessionIds },
         revokedAt: null,
         expiresAt: { gt: new Date() },
-        user: {
-          status: 1,
-          role: { permissions: { some: { permission: { slug: { in: [...INBOX_REPLY_PERMISSION_SLUGS] } } } } },
-        },
+        user: { status: 1 },
       },
-      select: { id: true, userId: true, expiresAt: true, user: { select: { role: { select: { name: true } } } } },
+      select: {
+        id: true, userId: true, expiresAt: true,
+        user: { select: { role: { select: {
+          name: true,
+          permissions: { where: { permission: { slug: INBOX_VIEW_PERMISSION } }, select: { permissionId: true } },
+        } } } },
+      },
     });
   }
 
   private async changePageRoom(client: InboxSocket, data: unknown, join: boolean) {
     const pageId = readPageId(data);
-    if (!pageId) return { success: false, message: 'Invalid Page ID' };
+    if (!pageId) return { success: false, code: 'INBOX_INVALID_PAGE_ID', message: 'Invalid Page ID' };
 
     const state = client.data.inbox;
     if (!state || state.expiresAt <= Date.now()) {
-      client.disconnect(true);
-      return { success: false };
+      return { success: false, code: 'INBOX_SESSION_INVALID', message: 'Inbox session is no longer valid' };
     }
-    if (state.roomRequestPending) return { success: false, message: 'Room request already in progress' };
+    if (state.roomRequestPending) return { success: false, code: 'INBOX_ROOM_BUSY', message: 'Room request already in progress' };
 
     state.roomRequestPending = true;
     const room = `page:${pageId}`;
@@ -201,31 +217,40 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
         this.activeSessions([state.sessionId]),
         this.loadPage(pageId),
       ]);
-      if (!sessions.length || state.expiresAt <= Date.now()) {
-        client.disconnect(true);
-        return { success: false };
-      }
       const session = sessions[0];
+      if (!session || state.expiresAt <= Date.now() || !session.user.role.permissions.length) {
+        await this.leaveInboxRooms(client);
+        if (!session || state.expiresAt <= Date.now()) {
+          return { success: false, code: 'INBOX_SESSION_INVALID', message: 'Inbox session is no longer valid' };
+        }
+        return { success: false, code: 'INBOX_VIEW_REQUIRED', message: 'Inbox view permission is required' };
+      }
       if (!client.connected || !page || !canAccessPage({ id: session.userId, role: session.user.role.name }, page)
         || (!join && !client.rooms.has(room))) {
-        return { success: false, message: 'Page access denied' };
+        return { success: false, code: 'INBOX_PAGE_DENIED', message: 'Page access denied' };
       }
 
       if (!join) {
         await client.leave(room);
         return { success: true };
       }
-      for (const previous of client.rooms) {
-        if (previous !== room && previous.startsWith('page:')) await client.leave(previous);
+      await this.leaveInboxRooms(client, room);
+      if (!client.connected || state.expiresAt <= Date.now()) {
+        return { success: false, code: 'INBOX_SESSION_INVALID', message: 'Inbox session is no longer valid' };
       }
-      if (!client.connected || state.expiresAt <= Date.now()) return { success: false };
       await client.join(room);
       return { success: true, pageId };
     } catch {
       this.logger.warn('Inbox room authorization failed');
-      return { success: false, message: 'Page access unavailable' };
+      return { success: false, code: 'INBOX_ACCESS_UNAVAILABLE', message: 'Page access unavailable' };
     } finally {
       state.roomRequestPending = false;
+    }
+  }
+
+  private async leaveInboxRooms(client: InboxSocket, keep?: string) {
+    for (const room of client.rooms) {
+      if (room !== keep && room.startsWith('page:')) await client.leave(room);
     }
   }
 
@@ -286,7 +311,8 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     }
     if (!ids.size) return new Map<string, PageActor>();
     const sessions = await this.activeSessions([...ids]);
-    return new Map(sessions.map(({ id, userId, user }) => [id, { id: userId, role: user.role.name }]));
+    return new Map(sessions.filter(({ user }) => user.role.permissions.length > 0)
+      .map(({ id, userId, user }) => [id, { id: userId, role: user.role.name }]));
   }
 
   private activeActor(socket: InboxSocket, active: Map<string, PageActor>) {

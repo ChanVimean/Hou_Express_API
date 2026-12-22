@@ -10,7 +10,8 @@ import {
   type PageActor,
 } from '../facebook/pages/facebook-page-access.js';
 
-type AutomationPermission = (typeof AutomationPermissions)[keyof typeof AutomationPermissions];
+type AutomationPermission =
+  (typeof AutomationPermissions)[keyof typeof AutomationPermissions];
 
 export async function requireAutomationPage(
   tx: Prisma.TransactionClient,
@@ -22,7 +23,9 @@ export async function requireAutomationPage(
       id: pageId,
       isActive: true,
       connectionStatus: 'APPROVED',
-      ...(actor.role === UserRoles.CEO ? {} : { merchantId: pageConnectionOwner(actor) }),
+      ...(actor.role === UserRoles.CEO
+        ? {}
+        : { merchantId: pageConnectionOwner(actor) }),
     },
     select: pageAccessSelect,
   });
@@ -44,7 +47,7 @@ export async function withAutomationPage<T>(
       if (mode === 'write') {
         await tx.$queryRaw`SELECT id FROM facebook_pages WHERE id = ${pageId} FOR UPDATE`;
       } else {
-        await tx.$queryRaw`SELECT id FROM facebook_pages WHERE id = ${pageId} FOR SHARE`;
+        await tx.$queryRaw`SELECT id FROM facebook_pages WHERE id = ${pageId} LOCK IN SHARE MODE`;
       }
       const actor = await requirePagePermissionActor(tx, userId);
       if (!actor.grants.has(permission)) {

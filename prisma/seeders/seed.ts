@@ -2,11 +2,7 @@ import { PrismaMariaDb } from '@prisma/adapter-mariadb';
 import 'dotenv/config';
 import { PrismaClient } from '../../src/generated/prisma/client.js';
 import { seedCeoPermissions } from './ceo-permissions.seed.js';
-import {
-  seedAutomationPermissions,
-  seedFacebookPagePermissions,
-  seedPermissions,
-} from './permission.seeder.js';
+import { seedPermissions } from './permission.seeder.js';
 import { seedCeoSidebarMenus } from './seed-ceo-sidebar-menus.js';
 import { seedSidebarMenus } from './sidebar-menu.seeder.js';
 import { seedTicketCategories } from './ticket-category.seeder.js';
@@ -17,19 +13,10 @@ const adapter = new PrismaMariaDb(process.env.DATABASE_URL!);
 const prisma = new PrismaClient({ adapter });
 
 async function seeder() {
-  if (process.argv.includes('--automation-permissions')) {
-    await seedAutomationPermissions(prisma);
-    console.info(
-      'Automation permissions seeded. Existing grants were preserved.',
+  if (process.argv.length > 2) {
+    throw new Error(
+      'The database seeder only supports a full seed without arguments',
     );
-    return;
-  }
-  if (process.argv.includes('--facebook-page-permissions')) {
-    await seedFacebookPagePermissions(prisma);
-    console.info(
-      'Facebook Page permissions seeded. Existing grants were preserved.',
-    );
-    return;
   }
   console.time('Total Seed Duration');
   console.info('Starting complete database seeding sequence...\n');
@@ -42,8 +29,6 @@ async function seeder() {
 
   // 2. Create roles and users
   await seedUsers(prisma);
-  await seedFacebookPagePermissions(prisma);
-  await seedAutomationPermissions(prisma);
 
   // 3. Seed sidebar menu records
   await seedSidebarMenus(prisma);
@@ -58,7 +43,7 @@ async function seeder() {
   await seedTicketCategories(prisma);
   await seedTickets(prisma);
 
-  // !CONSOLE
+  // CONSOLE
   console.info('All seeders finished successfully.');
   console.timeEnd('Total Seed Duration');
 }

@@ -49,24 +49,30 @@ describe('Inbox gateway security', () => {
       id: userId,
       status: 1,
       email: 'agent@example.invalid',
+      username: 'agent',
       name: 'Agent',
       hashPassword: await bcrypt.hash('fixture-password', 4),
-      role: { name: 'STAFF', permissions: [{ permission: { slug: 'inbox.reply' } }] },
+      role: { name: 'STAFF', permissions: [{ permission: { slug: 'inbox.view' } }] },
     };
     const prisma = {
       user: { findUnique: () => user },
       refreshSession: {
         create: ({ data }: { data: { id: string; userId: string; expiresAt: Date; tokenHash: string } }) =>
           sessions.set(data.id, data),
-        findMany: ({ where }: { where: { id: { in: string[] }; user: unknown } }) => {
-          expect(where.user).toEqual({
-            status: 1,
-            role: { permissions: { some: { permission: { slug: { in: ['inbox.reply', 'messages.send'] } } } } },
+        findMany: ({ where, select }: { where: { id: { in: string[] }; user: unknown }; select: unknown }) => {
+          expect(where.user).toEqual({ status: 1 });
+          expect(select).toMatchObject({
+            user: { select: { role: { select: {
+              permissions: { where: { permission: { slug: 'inbox.view' } } },
+            } } } },
           });
           return [...sessions.values()].filter((session) =>
             where.id.in.includes(session.id) && !session.revokedAt &&
-            session.expiresAt.getTime() > Date.now() && inboxPermission && activeUser,
-          ).map((session) => ({ ...session, user: { role: { name: roles.get(session.userId) ?? 'STAFF' } } }));
+            session.expiresAt.getTime() > Date.now() && activeUser,
+          ).map((session) => ({ ...session, user: { role: {
+            name: roles.get(session.userId) ?? 'STAFF',
+            permissions: inboxPermission ? [{ permissionId: 'view' }] : [],
+          } } }));
         },
         findUnique: ({ where }: { where: { tokenHash: string } }) => {
           const session = [...sessions.values()].find((item) => item.tokenHash === where.tokenHash);
@@ -237,7 +243,7 @@ describe('Inbox gateway security', () => {
     const login = await fetch(`${url}/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: 'agent@example.invalid', password: 'fixture-password' }),
+      body: JSON.stringify({ identifier: 'agent@example.invalid', password: 'fixture-password' }),
     });
     expect(login.ok).toBe(true);
     const access = readCookie(login, 'access_token');
@@ -361,11 +367,24 @@ describe('Inbox gateway security', () => {
   it('rejects a room request when the inbox permission is removed after connection', async () => {
     const socket = client(token());
     await connect(socket);
+    await room(socket, 'page:join', { pageId: 'page-a' });
+    inboxPermission = false;
+    await expect(room(socket, 'page:join', { pageId: 'page-a' }))
+      .resolves.toMatchObject({ success: false, code: 'INBOX_VIEW_REQUIRED' });
+    expect(gateway.server.adapter.rooms.has('page:page-a')).toBe(false);
+  });
+
+  it('withholds realtime delivery and disconnects a joined socket after view revocation', async () => {
+    const socket = client(token());
+    await connect(socket);
+    await room(socket, 'page:join', { pageId: 'page-a' });
+    const received = vi.fn();
+    socket.on('message:new', received);
     const disconnected = new Promise((resolve) => socket.once('disconnect', resolve));
     inboxPermission = false;
-    socket.emit('page:join', { pageId: 'page-a' });
+    await gateway.emitNewMessage(event);
     await disconnected;
-    expect(gateway.server.adapter.rooms.has('page:page-a')).toBe(false);
+    expect(received).not.toHaveBeenCalled();
   });
 
   it('rechecks session authorization before broadcasting when revocation bypasses the local listener', async () => {
