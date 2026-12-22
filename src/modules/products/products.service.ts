@@ -1,15 +1,17 @@
-import { Injectable } from '@nestjs/common';
+import { ForbiddenException, Injectable } from '@nestjs/common';
 import { CreateProductDto } from './dto/create-product.dto.js';
 import { UpdateProductDto } from './dto/update-product.dto.js';
 import { GetProductsQueryDto } from './dto/get-products-query.dto.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import { Prisma } from '../../generated/prisma/client.js';
+import { UserRoles } from '../../common/constants/role.constants.js';
 
 @Injectable()
 export class ProductsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  create(createProductDto: CreateProductDto) {
+  async create(createProductDto: CreateProductDto, userId: string) {
+    await this.requireProductManagementAccess(userId);
     return 'This action adds a new product';
   }
 
@@ -73,11 +75,42 @@ export class ProductsService {
     return `This action returns a #${id} product`;
   }
 
-  update(id: number, updateProductDto: UpdateProductDto) {
+  async update(id: number, updateProductDto: UpdateProductDto, userId: string) {
+    await this.requireProductManagementAccess(userId);
     return `This action updates a #${id} product`;
   }
 
-  remove(id: number) {
+  async remove(id: number, userId: string) {
+    await this.requireProductManagementAccess(userId);
     return `This action removes a #${id} product`;
+  }
+
+  private async requireProductManagementAccess(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        status: true,
+        role: {
+          select: { name: true },
+        },
+      },
+    });
+
+    if (!user || user.status !== 1) {
+      throw new ForbiddenException('An active account is required');
+    }
+
+    if (user.role.name === UserRoles.VISITOR) {
+      throw new ForbiddenException('Visitors cannot manage products');
+    }
+
+    if (
+      user.role.name !== UserRoles.CEO &&
+      user.role.name !== UserRoles.ADMIN
+    ) {
+      throw new ForbiddenException(
+        'Only the CEO and ADMIN can manage products',
+      );
+    }
   }
 }

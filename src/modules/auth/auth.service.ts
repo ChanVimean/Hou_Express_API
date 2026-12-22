@@ -8,8 +8,14 @@ import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
 import type { StringValue } from 'ms';
 import { createHash, randomUUID } from 'node:crypto';
+import { UserRoles } from '../../common/constants/role.constants.js';
 import { PrismaService } from '../../database/prisma.service.js';
+import {
+  MerchantApprovalStatus,
+  Prisma,
+} from '../../generated/prisma/client.js';
 import { LoginDto } from './dto/login.dto.js';
+import { RegisterMerchantDto } from './dto/register-merchant.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
 
 const SESSION_ID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
@@ -55,59 +61,212 @@ export class AuthService {
 
   // REGISTER
   async register(dto: RegisterDto) {
-    const existingUser = await this.prisma.user.findUnique({
-      where: { email: dto.email },
+    const name = dto.name.trim();
+    const email = dto.email.trim().toLowerCase();
+    const username = dto.username.trim().toLowerCase();
+    const phone = dto.phone.trim();
+
+    const existingUser = await this.prisma.user.findFirst({
+      where: {
+        OR: [{ email }, { username }],
+      },
+      select: {
+        email: true,
+        username: true,
+      },
     });
 
-    if (existingUser) throw new ConflictException('Email already registered');
+    if (existingUser) {
+      throw new ConflictException(
+        existingUser.email.toLowerCase() === email
+          ? 'Email already registered'
+          : 'Username already registered',
+      );
+    }
 
-    // Find default role
-    const defaultRole = await this.prisma.role.findUnique({
-      where: { name: 'User' },
+    const visitorRole = await this.prisma.role.findUnique({
+      where: { name: UserRoles.VISITOR },
+      select: { id: true },
     });
 
-    if (!defaultRole) {
+    if (!visitorRole) {
       throw new InternalServerErrorException(
-        'Default User role has not been configured',
+        'Visitor role has not been configured',
       );
     }
 
     const hashedPassword = await bcrypt.hash(dto.password, 12);
 
-    const user = await this.prisma.user.create({
-      data: {
-        name: dto.name,
-        email: dto.email,
-        hashPassword: hashedPassword,
-        role: {
-          connect: { id: defaultRole.id },
+    try {
+      const user = await this.prisma.user.create({
+        data: {
+          name,
+          username,
+          email,
+          phone,
+          hashPassword: hashedPassword,
+          status: 1,
+          roleId: visitorRole.id,
         },
-      },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        createdAt: true,
-        role: {
-          select: {
-            id: true,
-            name: true,
+        select: {
+          id: true,
+          name: true,
+          username: true,
+          email: true,
+          phone: true,
+          status: true,
+          createdAt: true,
+          role: {
+            select: {
+              id: true,
+              name: true,
+            },
           },
         },
+      });
+
+      return {
+        message: 'Registration successful',
+        data: user,
+      };
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException('Email or username already registered');
+      }
+
+      throw error;
+    }
+  }
+
+  // REGISTER MERCHANT
+  async registerMerchant(dto: RegisterMerchantDto) {
+    const name = dto.name.trim();
+    const username = dto.username.trim().toLowerCase();
+    const email = dto.email.trim().toLowerCase();
+    const phone = dto.phone.trim();
+
+    // Check existing credentials
+    const existingUser = await this.prisma.user.findFirst({
+      where: {
+        OR: [{ email }, { username }],
+      },
+      select: {
+        email: true,
+        username: true,
       },
     });
 
-    return {
-      message: 'Registration successful',
-      data: user,
-    };
+    if (existingUser) {
+      throw new ConflictException(
+        existingUser.email.toLowerCase() === email
+          ? 'Email already registered'
+          : 'Username already registered',
+      );
+    }
+
+    // Resolve merchant role
+    const merchantRole = await this.prisma.role.findUnique({
+      where: { name: UserRoles.MERCHANT },
+      select: { id: true },
+    });
+
+    if (!merchantRole) {
+      throw new InternalServerErrorException(
+        'Merchant role has not been configured',
+      );
+    }
+
+    // Hash password
+    const hashedPassword = await bcrypt.hash(dto.password, 12);
+
+    try {
+      const user = await this.prisma.user.create({
+        data: {
+          name,
+          username,
+          email,
+          phone,
+          hashPassword: hashedPassword,
+          status: 0,
+
+          role: {
+            connect: {
+              id: merchantRole.id,
+            },
+          },
+
+          merchantProfile: {
+            create: {
+              businessName: dto.businessName.trim(),
+              businessType: dto.businessType.trim(),
+              businessPhone: dto.businessPhone.trim(),
+              businessEmail: dto.businessEmail.trim().toLowerCase(),
+              businessLocation: dto.businessLocation.trim(),
+              approvalStatus: MerchantApprovalStatus.PENDING,
+            },
+          },
+        },
+
+        select: {
+          id: true,
+          name: true,
+          username: true,
+          email: true,
+          phone: true,
+          status: true,
+          createdAt: true,
+
+          role: {
+            select: {
+              id: true,
+              name: true,
+            },
+          },
+
+          merchantProfile: {
+            select: {
+              id: true,
+              businessName: true,
+              businessType: true,
+              businessPhone: true,
+              businessEmail: true,
+              businessLocation: true,
+              approvalStatus: true,
+              createdAt: true,
+            },
+          },
+        },
+      });
+
+      return {
+        message:
+          'Merchant registration submitted successfully. Your application is pending approval.',
+        data: user,
+      };
+    } catch (error) {
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException('Email or username already registered');
+      }
+
+      throw error;
+    }
   }
 
   // LOGIN
-
   async login(dto: LoginDto) {
+    const identifier = dto.identifier.trim().toLowerCase();
+
+    // Find user by username or email
     const user = await this.prisma.user.findUnique({
-      where: { email: dto.email },
+      where: identifier.includes('@')
+        ? { email: identifier }
+        : { username: identifier },
       include: {
         role: {
           include: {
@@ -118,22 +277,30 @@ export class AuthService {
             },
           },
         },
+        merchantProfile: {
+          select: {
+            approvalStatus: true,
+          },
+        },
       },
     });
 
-    if (!user) throw new UnauthorizedException('Invalid email or password');
+    if (!user) {
+      throw new UnauthorizedException('Invalid username, email or password');
+    }
 
-    if (user.status !== 1)
-      throw new UnauthorizedException('Account is inactive');
-
+    // Verify password
     const isPasswordValid = await bcrypt.compare(
       dto.password,
       user.hashPassword,
     );
 
     if (!isPasswordValid)
-      throw new UnauthorizedException('Invalid email or password');
+      throw new UnauthorizedException('Invalid username, email or password');
 
+    this.requireAccountAccess(user);
+
+    // JWT payload
     const payload = {
       sub: user.id,
       email: user.email,
@@ -141,8 +308,13 @@ export class AuthService {
     };
 
     const sessionId = randomUUID();
+
+    // Generate access and refresh tokens
     const [accessToken, refreshToken] = await Promise.all([
-      this.jwtService.signAsync({ ...payload, sid: sessionId }),
+      this.jwtService.signAsync({
+        ...payload,
+        sid: sessionId,
+      }),
       this.jwtService.signAsync(
         { ...payload, type: 'refresh' },
         {
@@ -153,6 +325,7 @@ export class AuthService {
       ),
     ]);
 
+    // Store refresh session
     await this.prisma.refreshSession.create({
       data: {
         id: sessionId,
@@ -172,7 +345,9 @@ export class AuthService {
       user: {
         id: user.id,
         name: user.name,
+        username: user.username,
         email: user.email,
+        phone: user.phone,
         role: {
           id: user.role.id,
           name: user.role.name,
@@ -202,6 +377,11 @@ export class AuthService {
         user: {
           include: {
             role: true,
+            merchantProfile: {
+              select: {
+                approvalStatus: true,
+              },
+            },
           },
         },
       },
@@ -210,10 +390,17 @@ export class AuthService {
       !session ||
       session.revokedAt ||
       session.expiresAt <= new Date() ||
-      session.userId !== payload.sub ||
-      session.user.status !== 1
+      session.userId !== payload.sub
     ) {
       throw new UnauthorizedException('Refresh session is invalid');
+    }
+    try {
+      this.requireAccountAccess(session.user);
+    } catch (error) {
+      if (error instanceof UnauthorizedException) {
+        throw new UnauthorizedException('Refresh session is invalid');
+      }
+      throw error;
     }
     const newSessionId = randomUUID();
     const newRefreshToken = await this.jwtService.signAsync(
@@ -312,11 +499,43 @@ export class AuthService {
       status: user.status,
       role: user.role.name,
       roleId: user.roleId,
-      permissions: user.role.permissions.map(({ permission }) => permission.slug),
+      permissions: user.role.permissions.map(
+        ({ permission }) => permission.slug,
+      ),
     };
   }
 
   private hashToken(token: string) {
     return createHash('sha256').update(token).digest('hex');
+  }
+
+  private requireAccountAccess(user: {
+    status: number;
+    role: { name: string };
+    merchantProfile: { approvalStatus: MerchantApprovalStatus } | null;
+  }) {
+    if (
+      user.role.name === UserRoles.MERCHANT &&
+      user.merchantProfile?.approvalStatus === MerchantApprovalStatus.PENDING
+    ) {
+      throw new UnauthorizedException(
+        'Your merchant account is currently under review. Please wait for approval.',
+      );
+    }
+
+    if (
+      user.role.name === UserRoles.MERCHANT &&
+      user.merchantProfile?.approvalStatus === MerchantApprovalStatus.REJECTED
+    ) {
+      throw new UnauthorizedException(
+        'Your merchant application has been rejected. Please contact support.',
+      );
+    }
+
+    if (user.status !== 1) {
+      throw new UnauthorizedException(
+        'Your account is inactive. Please contact support.',
+      );
+    }
   }
 }

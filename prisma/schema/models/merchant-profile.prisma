@@ -1,0 +1,28 @@
+model MerchantProfile {
+  id     String @id @default(uuid()) @db.Char(36)
+  userId String @unique @map("user_id") @db.Char(36)
+
+  // Business information
+  businessName     String @map("business_name") @db.VarChar(150)
+  businessType     String @map("business_type") @db.VarChar(100)
+  businessPhone    String @map("business_phone") @db.VarChar(20)
+  businessEmail    String @map("business_email") @db.VarChar(100)
+  businessLocation String @map("business_location") @db.VarChar(255)
+
+  // Application approval
+  approvalStatus MerchantApprovalStatus @default(PENDING) @map("approval_status")
+  reviewedById   String?                @map("reviewed_by_id") @db.Char(36)
+  reviewedAt     DateTime?              @map("reviewed_at") @db.Timestamp(0)
+  reviewNote     String?                @map("review_note") @db.VarChar(500)
+
+  // Relations
+  user       User  @relation("MerchantProfileOwner", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  reviewedBy User? @relation("MerchantProfileReviewer", fields: [reviewedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt DateTime? @updatedAt @map("updated_at") @db.Timestamp(0)
+
+  @@index([approvalStatus])
+  @@index([reviewedById])
+  @@map("merchant_profiles")
+}

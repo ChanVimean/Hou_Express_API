@@ -1,6 +1,7 @@
 model User {
   id                             String               @id @default(uuid()) @db.Char(36)
   name                           String               @db.VarChar(100)
+  username                       String               @unique @db.VarChar(50)
   email                          String               @unique @db.VarChar(100)
   hashPassword                   String               @map("hash_password") @db.VarChar(255)
   status                         Int                  @default(1) @db.TinyInt
@@ -35,6 +36,10 @@ model User {
   pausedAutomationSessions   AutomationSession[]     @relation("AutomationSessionPauser")
   createdAutomationTemplates AutomationTemplate[]    @relation("AutomationTemplateCreator")
   editedAutomationTemplates  AutomationTemplate[]    @relation("AutomationTemplateEditor")
+
+  // Merchant registration
+  merchantProfile          MerchantProfile?  @relation("MerchantProfileOwner")
+  reviewedMerchantProfiles MerchantProfile[] @relation("MerchantProfileReviewer")
 
   @@index([roleId])
   @@map("users")

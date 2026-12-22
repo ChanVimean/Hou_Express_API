@@ -1,4 +1,5 @@
 import { Controller, Get, UseGuards } from '@nestjs/common';
+import { CurrentUser } from '../../common/decorators/current-user.decorator.js';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { OrganizationalChartService } from './organizational-chart.service.js';
 
@@ -10,7 +11,7 @@ export class OrganizationalChartController {
   ) {}
 
   @Get()
-  async findAll() {
-    return this.organizationalChartService.findAll();
+  async findAll(@CurrentUser() user: { userId: string }) {
+    return this.organizationalChartService.findAll(user.userId);
   }
 }

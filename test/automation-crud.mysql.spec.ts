@@ -4,36 +4,36 @@ import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import { PrismaMariaDb } from '@prisma/adapter-mariadb';
 import cookieParser from 'cookie-parser';
+import mariadb, { type Connection } from 'mariadb';
 import { spawnSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import mariadb, { type Connection } from 'mariadb';
 import request from 'supertest';
 import { seedAutomationPermissions } from '../prisma/seeders/permission.seeder.js';
 import { AutomationPermissions } from '../src/common/constants/permission.constants.js';
-import { RolesController } from '../src/modules/roles/roles.controller.js';
-import { RolesService } from '../src/modules/roles/roles.service.js';
 import { JwtStrategy } from '../src/common/strategies/jwt.strategy.js';
 import { PrismaService } from '../src/database/prisma.service.js';
 import { PrismaClient } from '../src/generated/prisma/client.js';
-import { AutomationModule } from '../src/modules/automation/automation.module.js';
 import { AutomationMediaService } from '../src/modules/automation/automation-media.service.js';
 import { AutomationRoutingService } from '../src/modules/automation/automation-routing.service.js';
+import { AutomationModule } from '../src/modules/automation/automation.module.js';
+import type { DeliveryResult } from '../src/modules/automation/execution/automation-execution.service.js';
 import {
   AutomationExecutionService,
   TestAutomationDeliveryAdapter,
 } from '../src/modules/automation/execution/automation-execution.service.js';
-import type { DeliveryResult } from '../src/modules/automation/execution/automation-execution.service.js';
 import {
   MessengerAutomationDelivery,
   MessengerAutomationScope,
 } from '../src/modules/automation/execution/messenger-automation-live.service.js';
-import { MessagesService } from '../src/modules/messages/messages.service.js';
-import { MessagesModule } from '../src/modules/messages/messages.module.js';
-import { FacebookSendService } from '../src/modules/facebook/messaging/facebook-send.service.js';
 import { ChatGateway } from '../src/modules/chat/chat.gateway.js';
+import { FacebookSendService } from '../src/modules/facebook/messaging/facebook-send.service.js';
+import { MessagesModule } from '../src/modules/messages/messages.module.js';
+import { MessagesService } from '../src/modules/messages/messages.service.js';
+import { RolesController } from '../src/modules/roles/roles.controller.js';
+import { RolesService } from '../src/modules/roles/roles.service.js';
 
 const databaseUrl = process.env.MESSENGER_AUTOMATION_TEST_DATABASE_URL;
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -118,12 +118,16 @@ describe.skipIf(!databaseUrl)(
       });
       expect(catalog).toHaveLength(12);
       for (const item of catalog) {
-        expect(item.roles.map(grant => grant.role.name)).toEqual(['CEO']);
+        expect(item.roles.map((grant) => grant.role.name)).toEqual(['CEO']);
       }
       for (const name of ['ADMIN', 'MERCHANT']) {
         await prisma.role.update({
           where: { name },
-          data: { permissions: { create: catalog.map(({ id }) => ({ permissionId: id })) } },
+          data: {
+            permissions: {
+              create: catalog.map(({ id }) => ({ permissionId: id })),
+            },
+          },
         });
       }
       const replyPermission = await prisma.permission.create({
@@ -144,6 +148,7 @@ describe.skipIf(!databaseUrl)(
         const user = await prisma.user.create({
           data: {
             name,
+            username: `automation_${randomUUID().replaceAll('-', '')}`,
             email: name + '@example.invalid',
             hashPassword: 'unused',
             status: name === 'inactive' ? 0 : 1,
@@ -265,49 +270,120 @@ describe.skipIf(!databaseUrl)(
 
     it('enforces delegated automation actions for a custom role with a stale JWT', async () => {
       const owner = cookie('ceo');
-      const { body: role } = await http().post('/roles').set('Cookie', owner)
-        .send({ name: 'FLOW_DESIGNER' }).expect(201);
+      const { body: role } = await http()
+        .post('/roles')
+        .set('Cookie', owner)
+        .send({ name: 'FLOW_DESIGNER' })
+        .expect(201);
       const user = await prisma.user.create({
-        data: { roleId: role.id, name: 'Designer', email: 'designer@example.invalid', hashPassword: 'unused' },
+        data: {
+          roleId: role.id,
+          name: 'Designer',
+          username: 'designer',
+          email: 'designer@example.invalid',
+          hashPassword: 'unused',
+        },
       });
       actors.designer = user.id;
       const access = cookie('designer');
-      const catalog = await prisma.permission.findMany({ where: { slug: { startsWith: 'automation.' } } });
+      const catalog = await prisma.permission.findMany({
+        where: { slug: { startsWith: 'automation.' } },
+      });
       const route = '/roles/' + role.id + '/permissions';
-      const assign = (...slugs: string[]) => http().put(route).set('Cookie', owner).send({
-        permissionIds: catalog.filter(p => slugs.includes(p.slug)).map(p => p.id),
-      }).expect(200);
+      const assign = (...slugs: string[]) =>
+        http()
+          .put(route)
+          .set('Cookie', owner)
+          .send({
+            permissionIds: catalog
+              .filter((p) => slugs.includes(p.slug))
+              .map((p) => p.id),
+          })
+          .expect(200);
       const flows = page('company-2') + '/flows';
       const list = () => http().get(flows).set('Cookie', access);
-      const create = () => http().post(flows).set('Cookie', access).send({ name: 'Delegated' });
+      const create = () =>
+        http().post(flows).set('Cookie', access).send({ name: 'Delegated' });
       await list().expect(403);
-      await http().put(route).set('Cookie', access).send({ permissionIds: [] }).expect(403);
+      await http()
+        .put(route)
+        .set('Cookie', access)
+        .send({ permissionIds: [] })
+        .expect(403);
       await assign(AutomationPermissions.view);
       await list().expect(200);
-      await http().get(page('shop-a') + '/flows').set('Cookie', access).expect(404);
+      await http()
+        .get(page('shop-a') + '/flows')
+        .set('Cookie', access)
+        .expect(404);
       await create().expect(403);
-      await http().patch(page('company-2') + '/settings').set('Cookie', access).send({ enabled: true }).expect(403);
-      await http().get(templates + '?pageId=company').set('Cookie', access).expect(403);
-      await assign(AutomationPermissions.create, AutomationPermissions.templateView);
+      await http()
+        .patch(page('company-2') + '/settings')
+        .set('Cookie', access)
+        .send({ enabled: true })
+        .expect(403);
+      await http()
+        .get(templates + '?pageId=company')
+        .set('Cookie', access)
+        .expect(403);
+      await assign(
+        AutomationPermissions.create,
+        AutomationPermissions.templateView,
+      );
       await list().expect(403);
       const { body: flow } = await create().expect(201);
       const item = flows + '/' + flow.id;
-      await http().patch(item).set('Cookie', access).send({ name: 'Rename', revision: 1 }).expect(403);
-      await http().post(item + '/publish').set('Cookie', access).send({ revision: 1 }).expect(403);
-      await http().patch(item + '/activation').set('Cookie', access).send({ active: true }).expect(403);
+      await http()
+        .patch(item)
+        .set('Cookie', access)
+        .send({ name: 'Rename', revision: 1 })
+        .expect(403);
+      await http()
+        .post(item + '/publish')
+        .set('Cookie', access)
+        .send({ revision: 1 })
+        .expect(403);
+      await http()
+        .patch(item + '/activation')
+        .set('Cookie', access)
+        .send({ active: true })
+        .expect(403);
       await http().delete(item).set('Cookie', access).expect(403);
-      await http().get(templates + '?pageId=company').set('Cookie', access).expect(200);
-      await http().get(templates + '?pageId=shop-b').set('Cookie', access).expect(404);
-      const make = () => http().post(templates).set('Cookie', access)
-        .send({ pageId: 'company', sourcePageId: 'company', name: 'Designer template', graph, triggers });
+      await http()
+        .get(templates + '?pageId=company')
+        .set('Cookie', access)
+        .expect(200);
+      await http()
+        .get(templates + '?pageId=shop-b')
+        .set('Cookie', access)
+        .expect(404);
+      const make = () =>
+        http().post(templates).set('Cookie', access).send({
+          pageId: 'company',
+          sourcePageId: 'company',
+          name: 'Designer template',
+          graph,
+          triggers,
+        });
       await make().expect(403);
       await assign(AutomationPermissions.templateCreate);
       const { body: template } = await make().expect(201);
       const path = templates + '/' + template.id;
-      const copy = () => http().post(path + '/copy').set('Cookie', access).send({ pageId: 'company-2' });
+      const copy = () =>
+        http()
+          .post(path + '/copy')
+          .set('Cookie', access)
+          .send({ pageId: 'company-2' });
       await copy().expect(403);
-      await http().patch(path + '?pageId=company').set('Cookie', access).send({ revision: 1, name: 'Update' }).expect(403);
-      await http().delete(path + '?pageId=company').set('Cookie', access).expect(403);
+      await http()
+        .patch(path + '?pageId=company')
+        .set('Cookie', access)
+        .send({ revision: 1, name: 'Update' })
+        .expect(403);
+      await http()
+        .delete(path + '?pageId=company')
+        .set('Cookie', access)
+        .expect(403);
       await assign(AutomationPermissions.templateCopy);
       await copy().expect(201);
       await assign();
@@ -1988,78 +2064,181 @@ describe.skipIf(!databaseUrl)(
     it('lists and restores archived flows without reopening their old delivery work', async () => {
       const pageId = 'archive-company';
       await prisma.facebookPage.create({
-        data: { id: pageId, metaPageId: 'archive-fixture', name: 'Archive fixture',
-          isActive: true, connectionStatus: 'APPROVED' },
+        data: {
+          id: pageId,
+          metaPageId: 'archive-fixture',
+          name: 'Archive fixture',
+          isActive: true,
+          connectionStatus: 'APPROVED',
+        },
       });
       const access = cookie('admin');
       const base = page(pageId);
       const flows = base + '/flows';
-      const { body: draft } = await http().post(flows).set('Cookie', access)
-        .send({ name: 'Recovery flow' }).expect(201);
+      const { body: draft } = await http()
+        .post(flows)
+        .set('Cookie', access)
+        .send({ name: 'Recovery flow' })
+        .expect(201);
       const route = flows + '/' + draft.id;
-      await http().put(route + '/draft').set('Cookie', access)
-        .send({ revision: 1, graph, triggers }).expect(200);
-      await http().post(route + '/publish').set('Cookie', access).send({ revision: 2 }).expect(201);
-      await http().patch(route + '/activation').set('Cookie', access).send({ active: true }).expect(200);
-      await http().patch(base + '/settings').set('Cookie', access)
-        .send({ enabled: true, defaultFlowId: draft.id }).expect(200);
-      const settings = await prisma.automationSettings.findUniqueOrThrow({ where: { pageId } });
+      await http()
+        .put(route + '/draft')
+        .set('Cookie', access)
+        .send({ revision: 1, graph, triggers })
+        .expect(200);
+      await http()
+        .post(route + '/publish')
+        .set('Cookie', access)
+        .send({ revision: 2 })
+        .expect(201);
+      await http()
+        .patch(route + '/activation')
+        .set('Cookie', access)
+        .send({ active: true })
+        .expect(200);
+      await http()
+        .patch(base + '/settings')
+        .set('Cookie', access)
+        .send({ enabled: true, defaultFlowId: draft.id })
+        .expect(200);
+      const settings = await prisma.automationSettings.findUniqueOrThrow({
+        where: { pageId },
+      });
       const conversation = await prisma.conversation.create({
         data: { pageId, customerPsid: 'archive-fixture-customer' },
       });
       const session = await prisma.automationSession.create({
-        data: { pageId, conversationId: conversation.id, flowId: draft.id,
-          versionNo: 1, status: 'RUNNING', activeSlot: 1, currentNodeId: 'welcome',
-          variables: { history: true } },
+        data: {
+          pageId,
+          conversationId: conversation.id,
+          flowId: draft.id,
+          versionNo: 1,
+          status: 'RUNNING',
+          activeSlot: 1,
+          currentNodeId: 'welcome',
+          variables: { history: true },
+        },
       });
       const execution = await prisma.automationExecution.create({
-        data: { pageId, conversationId: conversation.id, sessionId: session.id,
-          flowId: draft.id, versionNo: 1, eventKey: '0'.repeat(64),
-          source: 'MESSENGER_POSTBACK', actionPayload: 'archive-fixture',
-          sourceTimestamp: new Date(), pageEpoch: settings.runEpoch,
-          conversationEpoch: conversation.automationEpoch },
+        data: {
+          pageId,
+          conversationId: conversation.id,
+          sessionId: session.id,
+          flowId: draft.id,
+          versionNo: 1,
+          eventKey: '0'.repeat(64),
+          source: 'MESSENGER_POSTBACK',
+          actionPayload: 'archive-fixture',
+          sourceTimestamp: new Date(),
+          pageEpoch: settings.runEpoch,
+          conversationEpoch: conversation.automationEpoch,
+        },
       });
       const job = await prisma.automationJob.create({
-        data: { pageId, executionId: execution.id, stepKey: 'welcome',
-          kind: 'SEND_MESSENGER_REPLY', payload: { text: 'Old reply' } },
+        data: {
+          pageId,
+          executionId: execution.id,
+          stepKey: 'welcome',
+          kind: 'SEND_MESSENGER_REPLY',
+          payload: { text: 'Old reply' },
+        },
       });
       const versionWhere = { pageId, flowId: draft.id };
       const versions = await prisma.automationFlowVersion.findMany({
-        where: versionWhere, include: { triggers: true },
+        where: versionWhere,
+        include: { triggers: true },
       });
       await http().delete(route).set('Cookie', access).expect(204);
       const archived = flows + '/archived?search=Recovery&limit=1';
-      await http().get(archived).set('Cookie', access).expect(200)
-        .expect(({ body }) => expect(body).toMatchObject({
-          total: 1, page: 1, limit: 1, data: [{ id: draft.id, archivedAt: expect.any(String) }],
-        }));
-      await http().get(archived + '&page=2').set('Cookie', access).expect(200)
-        .expect(({ body }) => expect(body).toMatchObject({ data: [], total: 1 }));
-      await http().get(flows).set('Cookie', access).expect(200)
+      await http()
+        .get(archived)
+        .set('Cookie', access)
+        .expect(200)
+        .expect(({ body }) =>
+          expect(body).toMatchObject({
+            total: 1,
+            page: 1,
+            limit: 1,
+            data: [{ id: draft.id, archivedAt: expect.any(String) }],
+          }),
+        );
+      await http()
+        .get(archived + '&page=2')
+        .set('Cookie', access)
+        .expect(200)
+        .expect(({ body }) =>
+          expect(body).toMatchObject({ data: [], total: 1 }),
+        );
+      await http()
+        .get(flows)
+        .set('Cookie', access)
+        .expect(200)
         .expect(({ body }) => expect(body.data).toEqual([]));
       await http().get(archived).set('Cookie', cookie('a')).expect(404);
-      await http().patch(route + '/restore').set('Cookie', cookie('a')).expect(404);
-      await http().patch(page('company-2') + '/flows/' + draft.id + '/restore')
-        .set('Cookie', access).expect(404);
-      await http().patch(route + '/restore').set('Cookie', cookie('staff')).expect(403);
-      const restore = () => http().patch(route + '/restore').set('Cookie', access).expect(200);
+      await http()
+        .patch(route + '/restore')
+        .set('Cookie', cookie('a'))
+        .expect(404);
+      await http()
+        .patch(page('company-2') + '/flows/' + draft.id + '/restore')
+        .set('Cookie', access)
+        .expect(404);
+      await http()
+        .patch(route + '/restore')
+        .set('Cookie', cookie('staff'))
+        .expect(403);
+      const restore = () =>
+        http()
+          .patch(route + '/restore')
+          .set('Cookie', access)
+          .expect(200);
       const [first, second] = await Promise.all([restore(), restore()]);
       expect(first.body).toEqual(second.body);
-      expect(first.body).toMatchObject({ id: draft.id, isActive: false, archivedAt: null, publishedVersionNo: 1 });
-      const { body: restored } = await http().get(route).set('Cookie', access).expect(200);
-      expect(restored).toMatchObject({ draftGraph: graph, publishedVersionNo: 1 });
-      expect(await prisma.automationFlowVersion.findMany({
-        where: versionWhere, include: { triggers: true },
-      })).toEqual(versions);
-      expect(await prisma.automationSettings.findUnique({ where: { pageId } }))
-        .toMatchObject({ enabled: true, defaultFlowId: null });
-      expect(await prisma.automationSession.findUnique({ where: { id: session.id } }))
-        .toMatchObject({ status: 'CANCELLED', activeSlot: null, variables: { history: true } });
-      expect(await prisma.automationExecution.findUnique({ where: { id: execution.id } }))
-        .toMatchObject({ status: 'SKIPPED', outcomeCode: 'FLOW_ARCHIVED' });
-      expect(await prisma.automationJob.findUnique({ where: { id: job.id } }))
-        .toMatchObject({ status: 'CANCELLED', payload: { text: 'Old reply' } });
-      await http().patch(route + '/activation').set('Cookie', access).send({ active: true }).expect(200);
+      expect(first.body).toMatchObject({
+        id: draft.id,
+        isActive: false,
+        archivedAt: null,
+        publishedVersionNo: 1,
+      });
+      const { body: restored } = await http()
+        .get(route)
+        .set('Cookie', access)
+        .expect(200);
+      expect(restored).toMatchObject({
+        draftGraph: graph,
+        publishedVersionNo: 1,
+      });
+      expect(
+        await prisma.automationFlowVersion.findMany({
+          where: versionWhere,
+          include: { triggers: true },
+        }),
+      ).toEqual(versions);
+      expect(
+        await prisma.automationSettings.findUnique({ where: { pageId } }),
+      ).toMatchObject({ enabled: true, defaultFlowId: null });
+      expect(
+        await prisma.automationSession.findUnique({
+          where: { id: session.id },
+        }),
+      ).toMatchObject({
+        status: 'CANCELLED',
+        activeSlot: null,
+        variables: { history: true },
+      });
+      expect(
+        await prisma.automationExecution.findUnique({
+          where: { id: execution.id },
+        }),
+      ).toMatchObject({ status: 'SKIPPED', outcomeCode: 'FLOW_ARCHIVED' });
+      expect(
+        await prisma.automationJob.findUnique({ where: { id: job.id } }),
+      ).toMatchObject({ status: 'CANCELLED', payload: { text: 'Old reply' } });
+      await http()
+        .patch(route + '/activation')
+        .set('Cookie', access)
+        .send({ active: true })
+        .expect(200);
       expect((await restore()).body.isActive).toBe(true);
     });
 

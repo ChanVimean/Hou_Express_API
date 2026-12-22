@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   MaxLength,
   MinLength,
 } from 'class-validator';
@@ -15,6 +16,16 @@ export class CreateMemberDto {
   @IsNotEmpty()
   @MaxLength(100)
   name: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(3)
+  @MaxLength(50)
+  @Matches(/^[a-zA-Z0-9._-]+$/, {
+    message:
+      'Username can only contain letters, numbers, dots, underscores and hyphens',
+  })
+  username: string;
 
   @IsEmail()
   @IsNotEmpty()

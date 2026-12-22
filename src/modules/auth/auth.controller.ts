@@ -14,6 +14,7 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard.js';
 import { AuthService } from './auth.service.js';
 import type { AuthenticatedRequestDto } from './dto/authenticated-request.dto.js';
 import { LoginDto } from './dto/login.dto.js';
+import { RegisterMerchantDto } from './dto/register-merchant.dto.js';
 import { RegisterDto } from './dto/register.dto.js';
 
 @Controller('auth')
@@ -23,6 +24,11 @@ export class AuthController {
   @Post('register')
   register(@Body() dto: RegisterDto) {
     return this.authService.register(dto);
+  }
+
+  @Post('register/merchant')
+  registerMerchant(@Body() dto: RegisterMerchantDto) {
+    return this.authService.registerMerchant(dto);
   }
 
   @Post('login')
