@@ -1,0 +1,15 @@
+model PageAppearance {
+  id          String                @id @default(uuid()) @db.Char(36)
+  page        AppearancePage
+  area        AppearanceArea
+  mediaType   AppearanceMediaType
+  mediaUrl    String                @db.VarChar(2048)
+  redirectUrl String?               @db.VarChar(2048)
+  displayMode AppearanceDisplayMode @default(COVER)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([page, area])
+  @@map("page_appearances")
+}

@@ -2,6 +2,7 @@ import {
   AutomationPermissions,
   CompanyInformationPermissions,
   FacebookPagePermissions,
+  PageAppearancePermissions,
 } from '../../src/common/constants/permission.constants.js';
 import { PrismaClient } from '../../src/generated/prisma/client.js';
 
@@ -286,6 +287,22 @@ const permissions = [
     name: 'Update Company Information',
     slug: CompanyInformationPermissions.update,
     description: 'Update company information and manage the company logo.',
+  },
+  // Page Appearance
+  {
+    name: 'View Page Appearance',
+    slug: PageAppearancePermissions.view,
+    description: 'View page appearance settings and media.',
+  },
+  {
+    name: 'Update Page Appearance',
+    slug: PageAppearancePermissions.update,
+    description: 'Upload or replace media and update page appearance settings.',
+  },
+  {
+    name: 'Delete Page Appearance',
+    slug: PageAppearancePermissions.delete,
+    description: 'Remove page media and restore the default appearance.',
   },
 ];
 

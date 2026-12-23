@@ -124,6 +124,11 @@ const sidebarGroups = [
         label: 'Company Information',
         sortOrder: 1,
       },
+      {
+        key: 'page-appearance',
+        label: 'Page Appearance',
+        sortOrder: 2,
+      },
     ],
   },
 ];

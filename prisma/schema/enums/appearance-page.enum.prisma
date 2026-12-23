@@ -1,0 +1,18 @@
+enum AppearancePage {
+  LOGIN
+  REGISTER
+}
+
+enum AppearanceArea {
+  LEFT_BANNER
+}
+
+enum AppearanceMediaType {
+  IMAGE
+  VIDEO
+}
+
+enum AppearanceDisplayMode {
+  COVER
+  CONTAIN
+}
