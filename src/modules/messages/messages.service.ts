@@ -41,7 +41,7 @@ import { SendAttachmentsDto } from './dto/send-attachments.dto.js';
 import { UploadOperationService } from './upload-operation.service.js';
 import { uploadDiagnostic } from './upload-diagnostic.js';
 import { prepareAudioForFacebookUpload } from './audio-facebook-prepare.js';
-import { agentCanReplyInInbox } from './inbox-reply-permission.js';
+import { agentCanReplyInInbox, INBOX_VIEW_PERMISSION } from './inbox-reply-permission.js';
 import { fetchTrustedFacebookMedia } from './trusted-facebook-media.js';
 import type { AttachmentType } from './image-storage.service.js';
 
@@ -65,7 +65,7 @@ export class MessagesService {
   async getAuthorizedConversation(
     conversationId: string,
     agentId: string,
-    options: { allowClosed?: boolean; db?: Prisma.TransactionClient } = {},
+    options: { allowClosed?: boolean; db?: Prisma.TransactionClient; access?: 'view' | 'reply' } = {},
   ) {
     if (typeof agentId !== 'string' || !agentId.trim()) {
       throw new ForbiddenException('Active agent account is required');
@@ -100,17 +100,15 @@ export class MessagesService {
     ) {
       throw new NotFoundException('Conversation not found');
     }
-    if (!options.allowClosed && conversation.status === 'CLOSED') {
-      throw new ConflictException('Cannot reply to a closed conversation');
-    }
-
     const permissionSlugs = agent.role.permissions.map(
       ({ permission }) => permission.slug,
     );
-    if (!agentCanReplyInInbox(permissionSlugs)) {
-      throw new ForbiddenException(
-        'You do not have permission to send messages in this inbox',
-      );
+    if (!permissionSlugs.includes(INBOX_VIEW_PERMISSION) ||
+        (options.access !== 'view' && !agentCanReplyInInbox(permissionSlugs))) {
+      throw new ForbiddenException('Insufficient Inbox permissions');
+    }
+    if (!options.allowClosed && conversation.status === 'CLOSED') {
+      throw new ConflictException('Cannot reply to a closed conversation');
     }
 
     return { agent, conversation };
@@ -783,7 +781,7 @@ export class MessagesService {
 
   async getConversationAutomation(conversationId: string, agentId: string) {
     const { conversation } = await this.getAuthorizedConversation(
-      conversationId, agentId, { allowClosed: true },
+      conversationId, agentId, { allowClosed: true, access: 'view' },
     );
     if (!this.automation) throw new ServiceUnavailableException('Automation is unavailable');
     return this.automation.conversationAutomationStatus(conversation.pageId, conversationId);

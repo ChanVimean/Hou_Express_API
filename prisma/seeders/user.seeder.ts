@@ -1,5 +1,6 @@
 import * as bcrypt from 'bcrypt';
 import { PrismaClient } from '../../src/generated/prisma/client.js';
+import { seedBusinessTypes } from './business-type.seeder.js';
 
 const merchantEmail = 'merchant@example.com';
 const ceoEmail = 'ceo@gmail.com';
@@ -82,7 +83,15 @@ export const roles = [
 export async function seedUsers(prisma: PrismaClient) {
   const hashedPassword = await bcrypt.hash('Password123!', 10);
 
-  // Roles and inbox access
+  // Standalone callers can run this seeder without the full seed manager.
+  const typeQuery = { where: { name: 'Electronics' }, select: { id: true } };
+  let electronics = await prisma.businessType.findUnique(typeQuery);
+  if (!electronics) {
+    await seedBusinessTypes(prisma);
+    electronics = await prisma.businessType.findUniqueOrThrow(typeQuery);
+  }
+
+  // Permission assignments are handled separately from user creation.
   const roleRecords = await Promise.all(
     roles.map((name) =>
       prisma.role.upsert({
@@ -96,37 +105,6 @@ export async function seedUsers(prisma: PrismaClient) {
   const roleMap = Object.fromEntries(
     roleRecords.map((role) => [role.name, role.id]),
   );
-
-  const replyPermission = await prisma.permission.upsert({
-    where: { slug: 'inbox.reply' },
-    update: {},
-    create: {
-      name: 'Inbox reply',
-      slug: 'inbox.reply',
-      description: 'Send replies and attachments in the shared Facebook inbox',
-    },
-  });
-
-  const inboxAgentRoles = [
-    'ADMIN',
-    'STAFF',
-    'SUPERVISOR',
-    'MANAGER',
-    'EMPLOYEE',
-    'CEO',
-    'MERCHANT',
-  ] as const;
-  for (const roleName of inboxAgentRoles) {
-    const roleId = roleMap[roleName];
-    if (!roleId) continue;
-    await prisma.rolePermission.upsert({
-      where: {
-        roleId_permissionId: { roleId, permissionId: replyPermission.id },
-      },
-      update: {},
-      create: { roleId, permissionId: replyPermission.id },
-    });
-  }
 
   // Default accounts — keep existing passwords and contact details.
   for (const user of usersToSeed) {
@@ -163,10 +141,6 @@ export async function seedUsers(prisma: PrismaClient) {
   if (!merchant.phone) {
     throw new Error('The default merchant requires a phone number.');
   }
-  const electronics = await prisma.businessType.findUniqueOrThrow({
-    where: { name: 'Electronics' },
-    select: { id: true, name: true },
-  });
   const ceo = await prisma.user.findUnique({
     where: { email: ceoEmail },
     select: { id: true },

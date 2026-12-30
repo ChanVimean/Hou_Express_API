@@ -76,7 +76,7 @@ describe('AttachmentsService', () => {
     expect(messages.getAuthorizedConversation).toHaveBeenCalledWith(
       'conversation-1',
       'agent-1',
-      { allowClosed: true },
+      { allowClosed: true, access: 'view' },
     );
   });
 

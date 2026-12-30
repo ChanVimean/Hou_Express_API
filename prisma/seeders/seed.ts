@@ -22,8 +22,6 @@ const steps = [
   ['Permissions', seedPermissions],
   ['Business types', seedBusinessTypes],
   ['Roles and users', seedUsers],
-  ['Facebook Page permissions', seedFacebookPagePermissions],
-  ['Automation permissions', seedAutomationPermissions],
   ['Sidebar menus', seedSidebarMenus],
   ['CEO permissions', seedCeoPermissions],
   ['CEO sidebar menus', seedCeoSidebarMenus],
@@ -31,10 +29,19 @@ const steps = [
   ['Tickets', seedTickets],
 ] as const;
 
-const special = new Map([
-  ['--business-types', seedBusinessTypes],
-  ['--automation-permissions', seedAutomationPermissions],
-  ['--facebook-page-permissions', seedFacebookPagePermissions],
+const special = new Map<
+  string,
+  readonly [string, (prisma: PrismaClient) => Promise<void>]
+>([
+  ['--business-types', ['Business types', seedBusinessTypes]],
+  [
+    '--automation-permissions',
+    ['Automation permissions', seedAutomationPermissions],
+  ],
+  [
+    '--facebook-page-permissions',
+    ['Facebook Page permissions', seedFacebookPagePermissions],
+  ],
 ]);
 
 function readOnlyClient(prisma: PrismaClient) {
@@ -77,8 +84,7 @@ async function main() {
     const selected = special.get(mode);
     if (mode !== undefined && !selected)
       throw new SeedCommandError('Unknown seed command: ' + mode);
-    for (const [label, seed] of steps) {
-      if (selected && selected !== seed) continue;
+    for (const [label, seed] of selected ? [selected] : steps) {
       currentStep = label;
       const skipped = await seed(prisma);
       if (skipped) report.skip(label + ': ' + skipped);

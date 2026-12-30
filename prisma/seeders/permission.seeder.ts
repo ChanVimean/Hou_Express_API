@@ -273,6 +273,8 @@ export function seedAutomationPermissions(prisma: PrismaClient) {
   return seedInitialPermissions(prisma, automationPermissionSlugs);
 }
 
+// Targeted commands grant only newly created permissions. Full runs assign
+// the entire catalog through seedCeoPermissions after roles exist.
 async function seedInitialPermissions(
   prisma: PrismaClient,
   slugs: ReadonlySet<string>,
@@ -308,12 +310,6 @@ async function seedInitialPermissions(
 
 export async function seedPermissions(prisma: PrismaClient) {
   for (const permission of permissions) {
-    // These entries are seeded with their initial grants after roles exist.
-    if (
-      pagePermissionSlugs.has(permission.slug) ||
-      automationPermissionSlugs.has(permission.slug)
-    )
-      continue;
     await prisma.permission.upsert({
       where: { slug: permission.slug },
       update: {},

@@ -2,7 +2,8 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { PrismaService } from '../../database/prisma.service.js';
 import { SalesStatus } from '../../generated/prisma/enums.js';
 import { ChatGateway } from '../chat/chat.gateway.js';
-import { inboxPageFilter, requireActivePage, requirePageActor, type PageActor } from '../facebook/pages/facebook-page-access.js';
+import { inboxPageFilter, requireActivePage, type PageActor } from '../facebook/pages/facebook-page-access.js';
+import { requireInboxActor } from '../messages/inbox-reply-permission.js';
 import { MessagingPolicyService } from '../facebook/messaging/messaging-policy.service.js';
 import { CommunicationStatus, InboxAssignmentScope, InboxQueryDto } from './dto/inbox-query.dto.js';
 import { MessagesQueryDto } from './dto/messages-query.dto.js';
@@ -19,7 +20,7 @@ export class ConversationsService {
   ) {}
 
   async findByPage(pageId: string, agentId: string, query: InboxQueryDto) {
-    const actor = await requirePageActor(this.prisma, agentId);
+    const actor = await requireInboxActor(this.prisma, agentId);
     await requireActivePage(this.prisma, pageId, actor);
     const snapshots = await this.loadSnapshots(pageId, actor, query);
     const filtered = snapshots.filter(({ communicationStatus }) =>
@@ -53,7 +54,7 @@ export class ConversationsService {
   }
 
   async metrics(pageId: string, agentId: string, query: InboxQueryDto) {
-    const actor = await requirePageActor(this.prisma, agentId);
+    const actor = await requireInboxActor(this.prisma, agentId);
     await requireActivePage(this.prisma, pageId, actor);
     const snapshots = await this.loadSnapshots(pageId, actor, {
       assignment: query.assignment,
@@ -81,7 +82,7 @@ export class ConversationsService {
   }
 
   async findMessages(conversationId: string, agentId: string, query: MessagesQueryDto = new MessagesQueryDto()) {
-    const actor = await requirePageActor(this.prisma, agentId);
+    const actor = await requireInboxActor(this.prisma, agentId);
     const conversation = await this.prisma.conversation.findFirst({ where: { id: conversationId, page: inboxPageFilter(actor) } });
     if (!conversation) throw new NotFoundException('Conversation not found');
     const beforeSentAt = query.beforeSentAt ? new Date(query.beforeSentAt) : undefined;
@@ -119,7 +120,7 @@ export class ConversationsService {
   }
 
   async findOldestUnseen(conversationId: string, agentId: string) {
-    const actor = await requirePageActor(this.prisma, agentId);
+    const actor = await requireInboxActor(this.prisma, agentId);
     const message = await this.prisma.message.findFirst({
       where: {
         conversationId,
@@ -183,7 +184,7 @@ export class ConversationsService {
   }
 
   async seen(conversationId: string, messageId: string, agentId: string) {
-    const actor = await requirePageActor(this.prisma, agentId);
+    const actor = await requireInboxActor(this.prisma, agentId);
     const message = await this.prisma.message.findFirst({
       where: { id: messageId, conversationId, senderType: 'CUSTOMER', conversation: { page: inboxPageFilter(actor) } },
       select: { id: true, sentAt: true, attachments: true, conversation: { select: { pageId: true } } },
@@ -210,7 +211,7 @@ export class ConversationsService {
   }
 
   async updateSalesStatus(conversationId: string, salesStatus: SalesStatus, agentId: string) {
-    const actor = await requirePageActor(this.prisma, agentId);
+    const actor = await requireInboxActor(this.prisma, agentId, 'reply');
     const where = { id: conversationId, page: inboxPageFilter(actor) };
     const existing = await this.prisma.conversation.findFirst({ where, select: { id: true, pageId: true } });
     if (!existing) throw new NotFoundException('Conversation not found');
@@ -360,7 +361,7 @@ export class ConversationsService {
   }
 
   private async requireCustomerMessage(conversationId: string, messageId: string, agentId: string) {
-    const actor = await requirePageActor(this.prisma, agentId);
+    const actor = await requireInboxActor(this.prisma, agentId);
     const message = await this.prisma.message.findFirst({
       where: { id: messageId, conversationId, senderType: 'CUSTOMER', conversation: { page: inboxPageFilter(actor) } },
       select: { id: true, sentAt: true, attachments: true, conversation: { select: { pageId: true } } },

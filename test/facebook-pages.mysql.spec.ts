@@ -10,7 +10,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import request from 'supertest';
 import { vi } from 'vitest';
 import { seedCeoPermissions } from '../prisma/seeders/ceo-permissions.seed.js';
-import { seedFacebookPagePermissions } from '../prisma/seeders/permission.seeder.js';
+import { seedPermissions } from '../prisma/seeders/permission.seeder.js';
 import { seedUsers } from '../prisma/seeders/user.seeder.js';
 import { FacebookPagePermissions } from '../src/common/constants/permission.constants.js';
 import { JwtStrategy } from '../src/common/strategies/jwt.strategy.js';
@@ -114,7 +114,7 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
     const { id } = await prisma.user.create({
       data: {
         name,
-        username: name,
+        username: `fixture_${randomUUID().replaceAll('-', '')}`,
         email: name + '@example.invalid',
         hashPassword: 'unused-test-value',
         role: {
@@ -214,9 +214,10 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
       .spyOn(console, 'table')
       .mockImplementation(() => undefined);
     try {
+      await seedPermissions(prisma);
       await seedUsers(prisma);
       await seedUsers(prisma);
-      await seedFacebookPagePermissions(prisma);
+      await seedCeoPermissions(prisma);
     } finally {
       info.mockRestore();
       table.mockRestore();
@@ -270,7 +271,7 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
           useValue: new ConversationsService(
             prisma as PrismaService,
             {} as never,
-            {} as never,
+            { emitConversationUpdated: vi.fn() } as never,
           ),
         },
       ],
@@ -307,8 +308,19 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
       .expect(403);
 
     // Explicit CEO delegation for the connection and Inbox scenarios below.
+    const inboxCatalog = await prisma.permission.findMany({
+      where: { slug: { in: ['inbox.view', 'inbox.reply'] } },
+      include: { roles: true },
+    });
+    expect(inboxCatalog).toHaveLength(2);
+    for (const permission of inboxCatalog) {
+      expect(permission.roles).toEqual([
+        expect.objectContaining({ roleId: existingCeoRoleId }),
+      ]);
+    }
+    const inboxPermissionIds = inboxCatalog.map(({ id }) => id);
     const roles = await prisma.role.findMany({
-      where: { name: { not: 'CEO' } },
+      where: { name: { notIn: ['CEO', 'VISITOR'] } },
     });
     const merchantActions = new Set<string>([
       FacebookPagePermissions.connect,
@@ -333,12 +345,13 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
         .send({
           permissionIds: [
             ...body.permissionIds,
+            ...inboxPermissionIds,
             ...delegated.map((item) => item.id),
           ],
         })
         .expect(200);
     }
-    await seedFacebookPagePermissions(prisma);
+    await seedPermissions(prisma);
   }, 30_000);
 
   beforeEach(() => {
@@ -432,7 +445,7 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
       .expect(200);
   });
 
-  it('keeps CEO review available while an approval grant is revoked, including after reseeding', async () => {
+  it('restores a revoked CEO grant when the full CEO permission seed runs', async () => {
     await connectPage('permission-review');
     const pending = await getPage('permission-review');
     const route = '/facebook-pages/connection-requests';
@@ -455,8 +468,7 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
       await assign(
         body.permissionIds.filter((id: string) => id !== approve.id),
       );
-      await seedFacebookPagePermissions(prisma);
-      await seedCeoPermissions(prisma);
+      await seedPermissions(prisma);
       await http().get(route).set('Cookie', access).expect(200);
       await http()
         .patch(`${route}/${pending.id}/approve`)
@@ -467,13 +479,21 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
         connectionStatus: 'PENDING',
         isActive: false,
       });
+      await seedCeoPermissions(prisma);
+      await seedCeoPermissions(prisma);
+      const { body: restored } = await http()
+        .get(grantRoute)
+        .set('Cookie', access)
+        .expect(200);
+      expect(restored.permissionIds).toHaveLength(await prisma.permission.count());
+      expect(restored.permissionIds).toContain(approve.id);
+      await http()
+        .patch(`${route}/${pending.id}/approve`)
+        .set('Cookie', access)
+        .expect(200);
     } finally {
       await assign(body.permissionIds);
     }
-    await http()
-      .patch(`${route}/${pending.id}/approve`)
-      .set('Cookie', access)
-      .expect(200);
   });
 
   it('separates connect and reconnect and honors revocation during OAuth and on reseed', async () => {
@@ -561,7 +581,7 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
       graph.mockClear();
       await callback(inFlight).expect('Location', /facebook=error/);
       expect(graph).not.toHaveBeenCalled();
-      await seedFacebookPagePermissions(prisma);
+      await seedPermissions(prisma);
       await seedCeoPermissions(prisma);
       await start().expect(403);
 
@@ -614,7 +634,7 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
     expect(graph).not.toHaveBeenCalled();
   });
 
-  it('adds only the merchant role, preserves the existing CEO role, and seeds both inbox grants once', async () => {
+  it('preserves the seeded roles and allows the CEO to assign Inbox grants explicitly', async () => {
     const roles = await prisma.role.findMany({
       select: { id: true, name: true },
     });
@@ -626,6 +646,7 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
       'MERCHANT',
       'STAFF',
       'SUPERVISOR',
+      'VISITOR',
     ]);
     expect(roles.find(({ name }) => name === 'CEO')?.id).toBe(
       existingCeoRoleId,
@@ -1179,7 +1200,9 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
       data: {
         name: unknownRole,
         permissions: {
-          create: { permission: { connect: { slug: 'inbox.reply' } } },
+          create: ['inbox.view', 'inbox.reply'].map((slug) => ({
+            permission: { connect: { slug } },
+          })),
         },
       },
     });
@@ -1467,7 +1490,7 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
     await http()
       .get('/conversations/legacy-conversation/messages')
       .set('Cookie', access)
-      .expect(404);
+      .expect(403);
 
     await assign(Object.values(FacebookPagePermissions));
     expect((await me()).body.permissions.sort()).toEqual(
@@ -1522,5 +1545,60 @@ describe.skipIf(!databaseUrl)('Facebook Page approval on MySQL', () => {
     await disconnect().expect(403);
     await assign([FacebookPagePermissions.disconnect]);
     await disconnect().expect(200);
+  });
+
+  it('requires Inbox view for reads and both grants for writes, independently of Page management', async () => {
+    const role = await prisma.role.findUniqueOrThrow({ where: { name: 'STAFF' } });
+    const access = cookie(staff, 'STAFF');
+    const owner = cookie(ceo, 'CEO');
+    const rolePath = '/roles/' + role.id + '/permissions';
+    const { body: original } = await http().get(rolePath).set('Cookie', owner).expect(200);
+    const [view, reply, legacy] = await Promise.all([
+      prisma.permission.findUniqueOrThrow({ where: { slug: 'inbox.view' } }),
+      prisma.permission.findUniqueOrThrow({ where: { slug: 'inbox.reply' } }),
+      prisma.permission.create({ data: { slug: 'messages.send', name: 'Legacy send' } }),
+    ]);
+    const assign = (permissionIds: string[]) =>
+      http().put(rolePath).set('Cookie', owner).send({ permissionIds });
+    const inbox = () => http().get('/facebook-pages/inbox').set('Cookie', access);
+    const history = () => http().get('/conversations/legacy-conversation/messages').set('Cookie', access);
+    const sales = () => http().patch('/conversations/legacy-conversation/sales-status')
+      .set('Cookie', access).send({ salesStatus: 'CLOSE_WIN' });
+    try {
+      for (const { id } of [reply, legacy]) {
+        await assign([id]).expect(400).expect(({ body }) => expect(body.code).toBe('INBOX_VIEW_REQUIRED'));
+      }
+      await assign([]).expect(200);
+      await inbox().expect(403);
+      await history().expect(403);
+      await sales().expect(403);
+      // A pre-existing legacy reply-only assignment also fails at runtime.
+      await prisma.rolePermission.create({ data: { roleId: role.id, permissionId: legacy.id } });
+      await inbox().expect(403);
+      await sales().expect(403);
+
+      await assign([view.id]).expect(200);
+      await inbox().expect(200).expect(({ body }) =>
+        expect(body).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'legacy-active' })])));
+      await http().get('/facebook-pages').set('Cookie', access).expect(403);
+      await history().expect(200);
+      await sales().expect(403);
+      await http().get('/conversations/legacy-conversation/messages')
+        .set('Cookie', cookie(merchant, 'MERCHANT')).expect(404);
+      for (const { id } of [reply, legacy]) {
+        await assign([view.id, id]).expect(200);
+        await sales().expect(200);
+      }
+      await assign([view.id]).expect(200);
+      await history().expect(200);
+      await sales().expect(403);
+      await assign([]).expect(200);
+      await history().expect(403);
+      await seedUsers(prisma);
+      await seedCeoPermissions(prisma);
+      await inbox().expect(403);
+    } finally {
+      await assign(original.permissionIds).expect(200);
+    }
   });
 });

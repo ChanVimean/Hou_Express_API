@@ -2,11 +2,12 @@ import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { vi } from 'vitest';
 import { CommunicationStatus, InboxAssignmentScope } from './dto/inbox-query.dto.js';
 import { ConversationsService } from './conversations.service.js';
+const permissions = ['inbox.view', 'inbox.reply'].map(slug => ({ permission: { slug } }));
 
 function createService() {
   const prisma = {
     facebookPage: { findFirst: vi.fn().mockResolvedValue({ id: 'page-1', merchantId: null, connectionStatus: 'APPROVED', isActive: true }) },
-    user: { findFirst: vi.fn().mockResolvedValue({ id: 'agent-1', role: { name: 'STAFF' } }) },
+    user: { findFirst: vi.fn().mockResolvedValue({ id: 'agent-1', role: { name: 'STAFF', permissions } }) },
     conversation: { findMany: vi.fn().mockResolvedValue([]), findFirst: vi.fn(), update: vi.fn() },
     message: {
       findFirst: vi.fn(), findMany: vi.fn(), groupBy: vi.fn().mockResolvedValue([]),
@@ -27,7 +28,7 @@ const query = { assignment: InboxAssignmentScope.INBOX, communication: Communica
 describe('ConversationsService Page authorization', () => {
   it.each(['PENDING', 'REJECTED'])('does not list or count %s merchant conversations', async (connectionStatus) => {
     const { service, prisma } = createService();
-    prisma.user.findFirst.mockResolvedValue({ id: 'agent-1', role: { name: 'MERCHANT' } });
+    prisma.user.findFirst.mockResolvedValue({ id: 'agent-1', role: { name: 'MERCHANT', permissions } });
     prisma.facebookPage.findFirst.mockResolvedValue({ merchantId: 'agent-1', connectionStatus, isActive: false });
     await expect(service.findByPage('page-1', 'agent-1', query)).rejects.toBeInstanceOf(NotFoundException);
     await expect(service.metrics('page-1', 'agent-1', query)).rejects.toBeInstanceOf(NotFoundException);
@@ -37,7 +38,7 @@ describe('ConversationsService Page authorization', () => {
   it.each([['MERCHANT', 'agent-1'], ['STAFF', null], ['CEO', undefined]])(
     'scopes direct conversation and message lookup for %s', async (role, merchantId) => {
       const { service, prisma } = createService();
-      prisma.user.findFirst.mockResolvedValue({ id: 'agent-1', role: { name: role } });
+      prisma.user.findFirst.mockResolvedValue({ id: 'agent-1', role: { name: role, permissions } });
       const page = { isActive: true, connectionStatus: 'APPROVED', ...(merchantId !== undefined ? { merchantId } : {}) };
       await expect(service.findMessages('guessed', 'agent-1')).rejects.toBeInstanceOf(NotFoundException);
       await expect(service.updateSalesStatus('guessed', 'CLOSE_WIN', 'agent-1')).rejects.toBeInstanceOf(NotFoundException);

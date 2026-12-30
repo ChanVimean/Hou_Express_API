@@ -11,6 +11,7 @@ import { FacebookConnectAuthGuard } from '../facebook/oauth/facebook-connect-aut
 import { FacebookPageCredentialService } from '../facebook/pages/facebook-page-credential.service.js';
 import { ConnectionRequestQueryDto, ReviewConnectionRequestDto } from './dto/connection-request.dto.js';
 import { FacebookPagesService } from './facebook-pages.service.js';
+import { INBOX_VIEW_PERMISSION } from '../messages/inbox-reply-permission.js';
 
 @Controller('facebook-pages')
 export class FacebookPagesController {
@@ -25,6 +26,13 @@ export class FacebookPagesController {
   @RequirePermissions(FacebookPagePermissions.view)
   findAll(@CurrentUser() user: { userId: string }) {
     return this.facebookPagesService.findAll(user.userId);
+  }
+
+  @Get('inbox')
+  @UseGuards(JwtAuthGuard, PermissionsGuard)
+  @RequirePermissions(INBOX_VIEW_PERMISSION)
+  inboxPages(@CurrentUser() user: { userId: string }) {
+    return this.facebookPagesService.findInboxPages(user.userId);
   }
 
   @Get('connection-requests')

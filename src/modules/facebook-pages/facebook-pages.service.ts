@@ -2,7 +2,8 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { UserRoles } from '../../common/constants/role.constants.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import type { PageConnectionStatus } from '../../generated/prisma/enums.js';
-import { pageConnectionOwner, requirePageActor } from '../facebook/pages/facebook-page-access.js';
+import { inboxPageFilter, pageConnectionOwner, requirePageActor } from '../facebook/pages/facebook-page-access.js';
+import { requireInboxActor } from '../messages/inbox-reply-permission.js';
 import { connectionRequestSelect } from '../facebook/pages/facebook-page-credential.service.js';
 
 @Injectable()
@@ -19,6 +20,15 @@ export class FacebookPagesService {
       },
       select: { id: true, metaPageId: true, name: true, isActive: true },
       orderBy: { name: 'asc' },
+    });
+  }
+
+  async findInboxPages(userId: string) {
+    const actor = await requireInboxActor(this.prisma, userId);
+    return this.prisma.facebookPage.findMany({
+      where: inboxPageFilter(actor),
+      select: { id: true, metaPageId: true, name: true, isActive: true },
+      orderBy: [{ name: 'asc' }, { id: 'asc' }],
     });
   }
 
