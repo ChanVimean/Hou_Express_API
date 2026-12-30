@@ -1,11 +1,18 @@
-import { IsNotEmpty, IsString, Matches, MaxLength } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class RejectMerchantDto {
+  // Visible to the merchant
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @IsNotEmpty()
-  @Matches(/\S/, {
-    message: 'Rejection reason is required',
-  })
   @MaxLength(500)
-  reviewNote: string;
+  rejectionReason: string;
+
+  // Private CEO note
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  reviewNote?: string;
 }

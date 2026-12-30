@@ -1,0 +1,2 @@
+-- AlterTable
+ALTER TABLE `page_appearances` MODIFY `area` ENUM('LEFT_BANNER', 'VISITOR_CARD', 'MERCHANT_CARD') NOT NULL;

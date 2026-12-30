@@ -1,6 +1,6 @@
 import { PrismaClient } from '../../src/generated/prisma/client.js';
 
-const sidebarGroups = [
+export const sidebarGroups = [
   {
     key: 'overview',
     label: 'OVERVIEW',
@@ -117,7 +117,7 @@ const sidebarGroups = [
   {
     key: 'settings',
     label: 'SETTING SIDEBAR',
-    sortOrder: 10,
+    sortOrder: 12,
     items: [
       {
         key: 'company-information',
@@ -131,79 +131,62 @@ const sidebarGroups = [
       },
     ],
   },
+  {
+    key: 'e-commerce',
+    label: 'E-COMMERCE',
+    sortOrder: 13,
+    items: [
+      {
+        key: 'products',
+        label: 'Products',
+        sortOrder: 1,
+      },
+      {
+        key: 'merchant-applications',
+        label: 'Merchant Applications',
+        sortOrder: 2,
+      },
+    ],
+  },
 ];
 
 export async function seedSidebarMenus(prisma: PrismaClient) {
-  console.info('\n🌱 Seeding Sidebar Menus...\n');
-
-  try {
-    for (const group of sidebarGroups) {
-      // Create or update parent section
-      const parent = await prisma.sideBarMenu.upsert({
-        where: { key: group.key },
-        update: {
-          label: group.label,
-          sortOrder: group.sortOrder,
-          parentId: null,
-          isActive: true,
-        },
-        create: {
-          key: group.key,
-          label: group.label,
-          sortOrder: group.sortOrder,
-          isActive: true,
-        },
-      });
-
-      // Create or update clickable child menus
-      for (const item of group.items) {
-        await prisma.sideBarMenu.upsert({
-          where: { key: item.key },
-          update: {
-            label: item.label,
-            parentId: parent.id,
-            sortOrder: item.sortOrder,
-            isActive: true,
-          },
-          create: {
-            key: item.key,
-            label: item.label,
-            parentId: parent.id,
-            sortOrder: item.sortOrder,
-            isActive: true,
-          },
-        });
-      }
-    }
-
-    const seededMenus = await prisma.sideBarMenu.findMany({
-      where: {
+  for (const group of sidebarGroups) {
+    // Create or update parent section
+    const parent = await prisma.sideBarMenu.upsert({
+      where: { key: group.key },
+      update: {
+        label: group.label,
+        sortOrder: group.sortOrder,
+        parentId: null,
         isActive: true,
       },
-      orderBy: [{ sortOrder: 'asc' }, { label: 'asc' }],
-      select: {
-        id: true,
-        key: true,
-        label: true,
-        parentId: true,
-        sortOrder: true,
+      create: {
+        key: group.key,
+        label: group.label,
+        sortOrder: group.sortOrder,
         isActive: true,
       },
     });
 
-    console.table(
-      seededMenus.map((menu) => ({
-        ...menu,
-        id: `${menu.id.slice(0, 8)}...`,
-        parentId: menu.parentId ? `${menu.parentId.slice(0, 8)}...` : null,
-      })),
-    );
-
-    console.info(
-      `✅ Sidebar menu seeding completed. Total: ${seededMenus.length}\n`,
-    );
-  } catch (error) {
-    console.error('❌ Failed while seeding sidebar menus:', error);
-    throw error;
+    // Create or update clickable child menus
+    for (const item of group.items) {
+      await prisma.sideBarMenu.upsert({
+        where: { key: item.key },
+        update: {
+          label: item.label,
+          parentId: parent.id,
+          sortOrder: item.sortOrder,
+          isActive: true,
+        },
+        create: {
+          key: item.key,
+          label: item.label,
+          parentId: parent.id,
+          sortOrder: item.sortOrder,
+          isActive: true,
+        },
+      });
+    }
   }
 }

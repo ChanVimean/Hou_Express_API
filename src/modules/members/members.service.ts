@@ -626,7 +626,8 @@ export class MembersService {
           approvalStatus: MerchantApprovalStatus.REJECTED,
           reviewedById: actorId,
           reviewedAt: new Date(),
-          reviewNote: dto.reviewNote.trim(),
+          rejectionReason: dto.rejectionReason.trim(),
+          reviewNote: dto.reviewNote?.trim() || null,
         },
       });
 
@@ -644,6 +645,7 @@ export class MembersService {
           approvalStatus: true,
           reviewedAt: true,
           reviewNote: true,
+          rejectionReason: true,
           reviewedBy: {
             select: {
               id: true,
@@ -688,29 +690,14 @@ export class MembersService {
       const search = query.search.trim();
 
       where.OR = [
+        { businessName: { contains: search } },
+        { businessLocation: { contains: search } },
+        { otherBusinessType: { contains: search } },
         {
-          businessName: {
-            contains: search,
-          },
-        },
-        {
-          businessType: {
-            contains: search,
-          },
-        },
-        {
-          businessPhone: {
-            contains: search,
-          },
-        },
-        {
-          businessEmail: {
-            contains: search,
-          },
-        },
-        {
-          businessLocation: {
-            contains: search,
+          type: {
+            is: {
+              name: { contains: search },
+            },
           },
         },
         {
@@ -727,21 +714,16 @@ export class MembersService {
         },
       ];
     }
-
     // Approval status filter
-    if (query.approvalStatus) {
-      where.approvalStatus = query.approvalStatus;
-    }
+    if (query.approvalStatus) where.approvalStatus = query.approvalStatus;
 
     // Business type filter
-    if (query.businessType?.trim()) {
-      where.businessType = query.businessType.trim();
-    }
+    if (query.businessTypeId !== undefined)
+      where.businessTypeId = query.businessTypeId;
 
     // Business location filter
-    if (query.businessLocation?.trim()) {
+    if (query.businessLocation?.trim())
       where.businessLocation = query.businessLocation.trim();
-    }
 
     const [applications, total] = await this.prisma.$transaction([
       this.prisma.merchantProfile.findMany({
@@ -757,10 +739,17 @@ export class MembersService {
 
           // Business information
           businessName: true,
-          businessType: true,
-          businessPhone: true,
-          businessEmail: true,
           businessLocation: true,
+          businessTypeId: true,
+          otherBusinessType: true,
+
+          type: {
+            select: {
+              id: true,
+              name: true,
+              isOther: true,
+            },
+          },
 
           // Approval information
           approvalStatus: true,

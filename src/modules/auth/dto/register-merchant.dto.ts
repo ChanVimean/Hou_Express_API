@@ -1,6 +1,8 @@
 import {
-  IsEmail,
+  IsInt,
   IsNotEmpty,
+  IsOptional,
+  IsPositive,
   IsString,
   Matches,
   MaxLength,
@@ -14,22 +16,15 @@ export class RegisterMerchantDto extends RegisterDto {
   @MaxLength(150)
   businessName: string;
 
-  @IsString()
-  @IsNotEmpty()
-  @Matches(/\S/)
-  @MaxLength(100)
-  businessType: string;
+  @IsInt()
+  @IsPositive()
+  businessTypeId: number;
 
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @Matches(/\S/)
-  @MaxLength(20)
-  businessPhone: string;
-
-  @IsEmail()
-  @IsNotEmpty()
-  @MaxLength(100)
-  businessEmail: string;
+  @MaxLength(500)
+  otherBusinessType?: string;
 
   @IsString()
   @IsNotEmpty()

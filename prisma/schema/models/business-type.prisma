@@ -1,0 +1,12 @@
+model BusinessType {
+  id        Int       @id @default(autoincrement())
+  name      String    @unique @db.VarChar(100)
+  isActive  Boolean   @default(true) @map("is_active")
+  isOther   Boolean   @default(false) @map("is_other")
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt DateTime? @updatedAt @map("updated_at") @db.Timestamp(0)
+
+  merchantProfiles MerchantProfile[]
+
+  @@map("business_types")
+}

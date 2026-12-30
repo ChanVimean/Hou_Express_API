@@ -8,6 +8,9 @@
 
 # Logs
 logs
+!/prisma/logs/
+/prisma/logs/*
+!/prisma/logs/seed-*.ts
 *.log
 npm-debug.log*
 pnpm-debug.log*

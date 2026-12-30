@@ -86,6 +86,19 @@ export class PageAppearanceService {
 
   async save(dto: SavePageAppearanceDto, file?: Express.Multer.File) {
     const { page, area, displayMode, redirectUrl } = dto;
+
+    this.validateArea(page, area);
+
+    if (page === AppearancePage.REGISTER) {
+      if (redirectUrl)
+        throw new BadRequestException(
+          'Redirect URL is not supported for registration cards',
+        );
+
+      if (file && !APPEARANCE_IMAGE_TYPES.includes(file.mimetype))
+        throw new BadRequestException('Registration cards only support images');
+    }
+
     const nextRedirectUrl = redirectUrl === '' ? null : redirectUrl;
 
     const uploaded = file ? await this.uploadMedia(file) : null;
@@ -173,6 +186,8 @@ export class PageAppearanceService {
   // ===================== REMOVE =====================
 
   async remove(page: AppearancePage, area: AppearanceArea) {
+    this.validateArea(page, area);
+
     try {
       const appearance = await this.prisma.pageAppearance.delete({
         where: {
@@ -195,6 +210,18 @@ export class PageAppearanceService {
       }
 
       throw error;
+    }
+  }
+
+  // ===================== AREA VALIDATION =====================
+  private validateArea(page: AppearancePage, area: AppearanceArea) {
+    const allowedAreas: Record<AppearancePage, AppearanceArea[]> = {
+      LOGIN: [AppearanceArea.LEFT_BANNER],
+      REGISTER: [AppearanceArea.VISITOR_CARD, AppearanceArea.MERCHANT_CARD],
+    };
+
+    if (!allowedAreas[page]?.includes(area)) {
+      throw new BadRequestException(`Invalid appearance area for ${page}`);
     }
   }
 

@@ -7,6 +7,7 @@ import { StorageModule } from './common/assets/storage.module.js';
 import { PrismaModule } from './database/prisma.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { AutomationModule } from './modules/automation/automation.module.js';
+import { BusinessTypesModule } from './modules/business-types/business-types.module.js';
 import { ChatModule } from './modules/chat/chat.module.js';
 import { CompanyInformationModule } from './modules/company-information/company-information.module.js';
 import { ConversationsModule } from './modules/conversations/conversations.module.js';
@@ -56,6 +57,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
     CustomersLeadModule,
     CompanyInformationModule,
     PageAppearanceModule,
+    BusinessTypesModule,
   ],
   controllers: [AppController],
   providers: [AppService],

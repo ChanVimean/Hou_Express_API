@@ -6,6 +6,8 @@ import { PassportModule } from '@nestjs/passport';
 import { JwtStrategy } from '../../common/strategies/jwt.strategy.js';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
+import { MerchantStatusController } from './merchant-status.controller.js';
+import { MerchantStatusService } from './merchant-status.service.js';
 
 @Module({
   imports: [
@@ -21,8 +23,8 @@ import { AuthService } from './auth.service.js';
       }),
     }),
   ],
-  controllers: [AuthController],
-  providers: [AuthService, JwtStrategy],
+  controllers: [AuthController, MerchantStatusController],
+  providers: [AuthService, JwtStrategy, MerchantStatusService],
   exports: [AuthService, JwtModule],
 })
 export class AuthModule {}

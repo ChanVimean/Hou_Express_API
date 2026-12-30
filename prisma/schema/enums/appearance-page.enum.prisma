@@ -5,6 +5,8 @@ enum AppearancePage {
 
 enum AppearanceArea {
   LEFT_BANNER
+  VISITOR_CARD
+  MERCHANT_CARD
 }
 
 enum AppearanceMediaType {
