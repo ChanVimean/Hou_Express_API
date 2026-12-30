@@ -1,0 +1,24 @@
+model CompanyInformation {
+  id Int @id @default(1) @db.UnsignedTinyInt
+
+  // General information
+  logoPath String? @map("logo_path") @db.VarChar(255)
+  nameKm   String  @map("name_km") @db.VarChar(150)
+  nameEn   String  @map("name_en") @db.VarChar(150)
+
+  // Contact information
+  email              String  @db.VarChar(150)
+  phone              String  @db.VarChar(20)
+  contactPersonName  String? @map("contact_person_name") @db.VarChar(100)
+  contactPersonPhone String? @map("contact_person_phone") @db.VarChar(20)
+
+  // Address
+  addressKm    String @map("address_km") @db.Text
+  addressLatin String @map("address_latin") @db.Text
+
+  // Timestamps
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamp(0)
+  updatedAt DateTime? @updatedAt @map("updated_at") @db.Timestamp(0)
+
+  @@map("company_information")
+}

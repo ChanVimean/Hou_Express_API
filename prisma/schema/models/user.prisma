@@ -13,6 +13,7 @@ model User {
   assignedConversations          Conversation[]       @relation("AssignedConversations")
   conversationSalesStatusChanges Conversation[]       @relation("ConversationSalesStatusChanges")
   refreshSessions                RefreshSession[]
+  merchantStatusSessions         MerchantStatusSession[]
   merchantFacebookPages          FacebookPage[]       @relation("MerchantFacebookPages")
   reviewedFacebookPages          FacebookPage[]       @relation("ReviewedFacebookPages")
 

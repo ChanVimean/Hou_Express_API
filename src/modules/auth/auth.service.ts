@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   InternalServerErrorException,
@@ -148,6 +149,33 @@ export class AuthService {
     const email = dto.email.trim().toLowerCase();
     const phone = dto.phone.trim();
 
+    // Validate selected business type
+    const businessType = await this.prisma.businessType.findUnique({
+      where: { id: dto.businessTypeId },
+      select: {
+        id: true,
+        isActive: true,
+        isOther: true,
+      },
+    });
+
+    if (!businessType || !businessType.isActive) {
+      throw new BadRequestException('Invalid or inactive business type.');
+    }
+
+    // Validate custom business type
+    const otherBusinessType = dto.otherBusinessType?.trim();
+
+    if (businessType.isOther && !otherBusinessType) {
+      throw new BadRequestException('Please specify your business type.');
+    }
+
+    if (!businessType.isOther && otherBusinessType) {
+      throw new BadRequestException(
+        'Custom business type is only allowed for Other.',
+      );
+    }
+
     // Check existing credentials
     const existingUser = await this.prisma.user.findFirst({
       where: {
@@ -201,10 +229,11 @@ export class AuthService {
           merchantProfile: {
             create: {
               businessName: dto.businessName.trim(),
-              businessType: dto.businessType.trim(),
-              businessPhone: dto.businessPhone.trim(),
-              businessEmail: dto.businessEmail.trim().toLowerCase(),
               businessLocation: dto.businessLocation.trim(),
+              type: {
+                connect: { id: businessType.id },
+              },
+              otherBusinessType: otherBusinessType ?? null,
               approvalStatus: MerchantApprovalStatus.PENDING,
             },
           },
@@ -230,12 +259,18 @@ export class AuthService {
             select: {
               id: true,
               businessName: true,
-              businessType: true,
-              businessPhone: true,
-              businessEmail: true,
               businessLocation: true,
+              businessTypeId: true,
+              otherBusinessType: true,
               approvalStatus: true,
               createdAt: true,
+              type: {
+                select: {
+                  id: true,
+                  name: true,
+                  isOther: true,
+                },
+              },
             },
           },
         },

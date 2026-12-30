@@ -3,26 +3,32 @@ model MerchantProfile {
   userId String @unique @map("user_id") @db.Char(36)
 
   // Business information
-  businessName     String @map("business_name") @db.VarChar(150)
-  businessType     String @map("business_type") @db.VarChar(100)
-  businessPhone    String @map("business_phone") @db.VarChar(20)
-  businessEmail    String @map("business_email") @db.VarChar(100)
-  businessLocation String @map("business_location") @db.VarChar(255)
+  businessName      String  @map("business_name") @db.VarChar(150)
+  businessLocation  String  @map("business_location") @db.VarChar(255)
+  businessTypeId    Int     @map("business_type_id")
+  otherBusinessType String? @map("other_business_type") @db.VarChar(500)
 
   // Application approval
   approvalStatus MerchantApprovalStatus @default(PENDING) @map("approval_status")
   reviewedById   String?                @map("reviewed_by_id") @db.Char(36)
   reviewedAt     DateTime?              @map("reviewed_at") @db.Timestamp(0)
-  reviewNote     String?                @map("review_note") @db.VarChar(500)
+
+  // Private note visible only to the CEO
+  reviewNote String? @map("review_note") @db.VarChar(500)
+
+  // Rejection reason visible to the merchant
+  rejectionReason String? @map("rejection_reason") @db.VarChar(500)
 
   // Relations
-  user       User  @relation("MerchantProfileOwner", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Cascade)
-  reviewedBy User? @relation("MerchantProfileReviewer", fields: [reviewedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  user       User         @relation("MerchantProfileOwner", fields: [userId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  reviewedBy User?        @relation("MerchantProfileReviewer", fields: [reviewedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  type       BusinessType @relation(fields: [businessTypeId], references: [id], onDelete: Restrict, onUpdate: Cascade)
 
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamp(0)
   updatedAt DateTime? @updatedAt @map("updated_at") @db.Timestamp(0)
 
   @@index([approvalStatus])
   @@index([reviewedById])
+  @@index([businessTypeId])
   @@map("merchant_profiles")
 }

@@ -1,3 +1,6 @@
+import { Logger } from '@nestjs/common';
+import { trackingCookies } from './merchant-status.controller.js';
+import { MerchantStatusService } from './merchant-status.service.js';
 import {
   Body,
   Controller,
@@ -19,7 +22,10 @@ import { RegisterDto } from './dto/register.dto.js';
 
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly status: MerchantStatusService,
+  ) {}
 
   @Post('register')
   register(@Body() dto: RegisterDto) {
@@ -27,8 +33,22 @@ export class AuthController {
   }
 
   @Post('register/merchant')
-  registerMerchant(@Body() dto: RegisterMerchantDto) {
-    return this.authService.registerMerchant(dto);
+  async registerMerchant(
+    @Body() dto: RegisterMerchantDto,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.authService.registerMerchant(dto);
+    // Registration is committed. A tracking outage must not invite duplicate submissions.
+    try {
+      trackingCookies(res, await this.status.start(result.data.id));
+    } catch {
+      trackingCookies(res, null);
+      Logger.warn(
+        'Merchant registered without tracking cookies',
+        AuthController.name,
+      );
+    }
+    return result;
   }
 
   @Post('login')

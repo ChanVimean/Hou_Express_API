@@ -1,7 +1,19 @@
+import {
+  AutomationPermissions,
+  CompanyInformationPermissions,
+  FacebookPagePermissions,
+  PageAppearancePermissions,
+} from '../../src/common/constants/permission.constants.js';
 import { PrismaClient } from '../../src/generated/prisma/client.js';
-import { AutomationPermissions, FacebookPagePermissions } from '../../src/common/constants/permission.constants.js';
 
-const permissions = [
+const pagePermissionSlugs = new Set<string>(
+  Object.values(FacebookPagePermissions),
+);
+const automationPermissionSlugs = new Set<string>(
+  Object.values(AutomationPermissions),
+);
+
+export const permissions = [
   // Members
   {
     name: 'View Members',
@@ -83,7 +95,8 @@ const permissions = [
   {
     name: 'View Automation Flows',
     slug: AutomationPermissions.view,
-    description: 'View flows, versions, settings, readiness and media previews.',
+    description:
+      'View flows, versions, settings, readiness and media previews.',
   },
   {
     name: 'Create Automation Flows',
@@ -221,44 +234,86 @@ const permissions = [
     slug: 'ticket.category.activation',
     description: 'Allow user to activate & deactivate existing Ticket Category',
   },
+
+  // Settings
+  // Company Information
+  {
+    name: 'View Company Information',
+    slug: CompanyInformationPermissions.view,
+    description: 'View Hou Express company information.',
+  },
+  {
+    name: 'Update Company Information',
+    slug: CompanyInformationPermissions.update,
+    description: 'Update company information and manage the company logo.',
+  },
+  // Page Appearance
+  {
+    name: 'View Page Appearance',
+    slug: PageAppearancePermissions.view,
+    description: 'View page appearance settings and media.',
+  },
+  {
+    name: 'Update Page Appearance',
+    slug: PageAppearancePermissions.update,
+    description: 'Upload or replace media and update page appearance settings.',
+  },
+  {
+    name: 'Delete Page Appearance',
+    slug: PageAppearancePermissions.delete,
+    description: 'Remove page media and restore the default appearance.',
+  },
 ];
 
-export async function seedPermissions(prisma: PrismaClient) {
-  console.info('\n🌱 Seeding Permissions...\n');
+export function seedFacebookPagePermissions(prisma: PrismaClient) {
+  return seedInitialPermissions(prisma, pagePermissionSlugs);
+}
 
-  try {
+export function seedAutomationPermissions(prisma: PrismaClient) {
+  return seedInitialPermissions(prisma, automationPermissionSlugs);
+}
+
+// Targeted commands grant only newly created permissions. Full runs assign
+// the entire catalog through seedCeoPermissions after roles exist.
+async function seedInitialPermissions(
+  prisma: PrismaClient,
+  slugs: ReadonlySet<string>,
+) {
+  await prisma.$transaction(async (tx) => {
+    const ceo = await tx.role.findUnique({
+      where: { name: 'CEO' },
+      select: { id: true },
+    });
+    if (!ceo) {
+      throw new Error(
+        'Create the CEO role before assigning initial permissions',
+      );
+    }
     for (const permission of permissions) {
-      await prisma.permission.upsert({
+      if (!slugs.has(permission.slug)) continue;
+      // The catalog row and initial grants commit together. Later runs leave grants alone.
+      const created = await tx.permission.createMany({
+        data: permission,
+        skipDuplicates: true,
+      });
+      if (!created.count) continue;
+      const { id } = await tx.permission.findUniqueOrThrow({
         where: { slug: permission.slug },
-        update: {},
-        create: permission,
+        select: { id: true },
+      });
+      await tx.rolePermission.create({
+        data: { roleId: ceo.id, permissionId: id },
       });
     }
+  });
+}
 
-    const seededPermissions = await prisma.permission.findMany({
-      orderBy: {
-        name: 'asc',
-      },
-      select: {
-        id: true,
-        name: true,
-        slug: true,
-        description: true,
-      },
+export async function seedPermissions(prisma: PrismaClient) {
+  for (const permission of permissions) {
+    await prisma.permission.upsert({
+      where: { slug: permission.slug },
+      update: {},
+      create: permission,
     });
-
-    console.table(
-      seededPermissions.map((permission) => ({
-        ...permission,
-        id: `${permission.id.slice(0, 8)}...`,
-      })),
-    );
-
-    console.info(
-      `✅ Permission seeding completed. Total: ${seededPermissions.length}\n`,
-    );
-  } catch (error) {
-    console.error('❌ Failed while seeding permissions:', error);
-    throw error;
   }
 }

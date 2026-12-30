@@ -34,9 +34,10 @@ export class FindMerchantApplicationsDto {
   approvalStatus?: MerchantApprovalStatus;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(100)
-  businessType?: string;
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  businessTypeId?: number;
 
   @IsOptional()
   @IsString()
